@@ -1,0 +1,201 @@
+//
+//  ZoomableView.swift
+//  ComicFlow
+//
+
+import SwiftUI
+import UIKit
+
+/// Macht SwiftUI-Inhalt per Pinch und Doppeltipp zoombar.
+///
+/// SwiftUI bietet keinen zoombaren ScrollView. Deshalb wird der Inhalt in
+/// eine `UIScrollView` eingebettet – wie in der Fotos-App. Ohne Zoom ist die
+/// Scroll View nicht verschiebbar, sodass Wischgesten an die umgebende
+/// `TabView` weitergehen und das Blättern normal funktioniert.
+struct ZoomableView<Content: View>: UIViewRepresentable {
+
+    /// Seitenverhältnis des Inhalts (z. B. Bildgröße). Der Inhalt wird
+    /// im verfügbaren Platz eingepasst und zentriert.
+    let contentSize: CGSize
+
+    /// Inaktive Seiten (nicht sichtbar in der TabView) werden zurückgesetzt.
+    let isActive: Bool
+
+    private let content: Content
+
+    init(
+        contentSize: CGSize,
+        isActive: Bool,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.contentSize = contentSize
+        self.isActive = isActive
+        self.content = content()
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(host: UIHostingController(rootView: content))
+    }
+
+    func makeUIView(context: Context) -> ZoomingScrollView {
+        let host = context.coordinator.host
+        host.safeAreaRegions = []
+        host.view.backgroundColor = .clear
+
+        let scrollView = ZoomingScrollView(zoomedView: host.view)
+        scrollView.contentAspectSize = contentSize
+        return scrollView
+    }
+
+    func updateUIView(_ scrollView: ZoomingScrollView, context: Context) {
+        context.coordinator.host.rootView = content
+        scrollView.contentAspectSize = contentSize
+
+        if !isActive {
+            scrollView.resetZoom()
+        }
+    }
+
+    final class Coordinator {
+        let host: UIHostingController<Content>
+
+        init(host: UIHostingController<Content>) {
+            self.host = host
+        }
+    }
+}
+
+final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
+
+    private let zoomedView: UIView
+    private var laidOutBoundsSize: CGSize = .zero
+
+    private let doubleTapZoomScale: CGFloat = 2.5
+
+    var contentAspectSize: CGSize = .zero {
+        didSet {
+            if oldValue != contentAspectSize {
+                layoutForCurrentBounds()
+            }
+        }
+    }
+
+    init(zoomedView: UIView) {
+        self.zoomedView = zoomedView
+        super.init(frame: .zero)
+
+        delegate = self
+        minimumZoomScale = 1
+        maximumZoomScale = 4
+        showsHorizontalScrollIndicator = false
+        showsVerticalScrollIndicator = false
+        contentInsetAdjustmentBehavior = .never
+        decelerationRate = .fast
+        backgroundColor = .clear
+
+        addSubview(zoomedView)
+
+        let doubleTap = UITapGestureRecognizer(
+            target: self,
+            action: #selector(handleDoubleTap(_:))
+        )
+        doubleTap.numberOfTapsRequired = 2
+        // Einfache Taps auf OCR-Bereiche nicht verzögern
+        doubleTap.delaysTouchesEnded = false
+        addGestureRecognizer(doubleTap)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) wird nicht unterstützt")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+
+        // Bei Rotation oder Größenänderung des Fensters neu einpassen
+        if bounds.size != laidOutBoundsSize {
+            layoutForCurrentBounds()
+        }
+    }
+
+    func resetZoom() {
+        if zoomScale != minimumZoomScale {
+            setZoomScale(minimumZoomScale, animated: false)
+        }
+    }
+
+    /// Passt den Inhalt per Aspect-Fit in die aktuelle Größe ein.
+    private func layoutForCurrentBounds() {
+        laidOutBoundsSize = bounds.size
+
+        guard bounds.width > 0, bounds.height > 0,
+              contentAspectSize.width > 0, contentAspectSize.height > 0 else {
+            return
+        }
+
+        zoomScale = minimumZoomScale
+
+        let scale = min(
+            bounds.width / contentAspectSize.width,
+            bounds.height / contentAspectSize.height
+        )
+
+        let fittedSize = CGSize(
+            width: (contentAspectSize.width * scale).rounded(.down),
+            height: (contentAspectSize.height * scale).rounded(.down)
+        )
+
+        zoomedView.frame = CGRect(origin: .zero, size: fittedSize)
+        contentSize = fittedSize
+        centerContent()
+    }
+
+    /// Hält den Inhalt zentriert, solange er kleiner als der sichtbare Bereich ist.
+    private func centerContent() {
+        let horizontal = max(0, (bounds.width - contentSize.width) / 2)
+        let vertical = max(0, (bounds.height - contentSize.height) / 2)
+
+        contentInset = UIEdgeInsets(
+            top: vertical,
+            left: horizontal,
+            bottom: vertical,
+            right: horizontal
+        )
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+
+        if zoomScale > minimumZoomScale {
+            setZoomScale(minimumZoomScale, animated: true)
+            return
+        }
+
+        // Auf die angetippte Stelle zoomen
+        let point = gesture.location(in: zoomedView)
+        let size = CGSize(
+            width: bounds.width / doubleTapZoomScale,
+            height: bounds.height / doubleTapZoomScale
+        )
+
+        zoom(
+            to: CGRect(
+                x: point.x - size.width / 2,
+                y: point.y - size.height / 2,
+                width: size.width,
+                height: size.height
+            ),
+            animated: true
+        )
+    }
+
+    // MARK: - UIScrollViewDelegate
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+        zoomedView
+    }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        centerContent()
+    }
+}

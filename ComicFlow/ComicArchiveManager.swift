@@ -8,24 +8,14 @@
 import Foundation
 import ZIPFoundation
 
-struct ComicArchiveManager {
+nonisolated struct ComicArchiveManager {
 
     static func extractPages(
-        from archiveURL: URL
+        from archiveURL: URL,
+        to outputFolder: URL
     ) throws -> [URL] {
 
         let fileManager = FileManager.default
-
-        // Zielordner für die Comicseiten
-        let documents = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        )[0]
-
-        let outputFolder = documents
-            .appendingPathComponent("ComicFlow")
-            .appendingPathComponent("ExtractedPages")
-            .appendingPathComponent(UUID().uuidString)
 
         try fileManager.createDirectory(
             at: outputFolder,
@@ -52,13 +42,18 @@ struct ComicArchiveManager {
             "jpg", "jpeg", "png", "webp", "gif"
         ]
 
-        // Bilddateien finden und sortieren
+        // Bilddateien finden und sortieren.
+        // macOS-Metadaten (__MACOSX/, ._Datei.jpg) sind keine Seiten.
         let imageEntries = archive
             .filter { entry in
-                imageExtensions.contains(
-                    URL(fileURLWithPath: entry.path)
-                        .pathExtension.lowercased()
-                )
+                let entryURL = URL(fileURLWithPath: entry.path)
+
+                return entry.type == .file &&
+                    !entry.path.contains("__MACOSX") &&
+                    !entryURL.lastPathComponent.hasPrefix(".") &&
+                    imageExtensions.contains(
+                        entryURL.pathExtension.lowercased()
+                    )
             }
             .sorted {
                 $0.path.localizedStandardCompare($1.path)

@@ -11,7 +11,7 @@ import Translation
 
 struct TranslationDetailView: View {
 
-    let block: OCRTextBlock
+    let text: String
 
     // Sprache des Original-Comics
     @State private var sourceLanguageIdentifier = "en"
@@ -64,7 +64,7 @@ struct TranslationDetailView: View {
             Text("Original – \(sourceLanguageName)")
                 .font(.headline)
 
-            Text(block.text)
+            Text(text)
                 .font(.title3)
                 .frame(
                     maxWidth: .infinity,
@@ -134,7 +134,7 @@ struct TranslationDetailView: View {
             do {
 
                 let response = try await session.translate(
-                    block.text
+                    text
                 )
 
                 translatedText = response.targetText

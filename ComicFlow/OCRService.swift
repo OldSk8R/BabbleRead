@@ -5,14 +5,27 @@ import CoreImage
 import CoreGraphics
 import ImageIO
 
-struct OCRTextLine: Identifiable, Sendable {
-    let id = UUID()
+// `nonisolated`: Das Projekt isoliert standardmäßig auf den MainActor.
+// OCR soll aber im Hintergrund laufen, ohne die Oberfläche zu blockieren.
+nonisolated struct OCRTextLine: Identifiable, Sendable, Codable {
+    // Nur zur Laufzeit – wird bewusst nicht gespeichert (siehe CodingKeys)
+    var id = UUID()
     let text: String
     let boundingBox: CGRect
     let confidence: Float
+
+    init(text: String, boundingBox: CGRect, confidence: Float) {
+        self.text = text
+        self.boundingBox = boundingBox
+        self.confidence = confidence
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case text, boundingBox, confidence
+    }
 }
 
-struct OCRTextBlock: Identifiable, Sendable {
+nonisolated struct OCRTextBlock: Identifiable, Sendable {
 
     let id: UUID
     let text: String
@@ -46,8 +59,29 @@ struct OCRTextBlock: Identifiable, Sendable {
 }
 
 
-struct OCRService {
+nonisolated struct OCRService {
 
+    
+
+    static func looksLikeSoundEffect(_ text: String) -> Bool {
+        let normalized = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+
+        let word = normalized
+            .trimmingCharacters(in: .punctuationCharacters)
+
+        let soundWords: Set<String> = [
+            "BOOM", "POW", "BANG", "CRASH",
+            "SMASH", "WHAM", "ZAP", "BAM",
+            "KAPOW", "WHOOSH", "THUD", "SLAM",
+            "CRACK", "SNAP", "CLANG", "CLUNK",
+            "THWACK", "SPLASH", "SMACK", "KABOOM", "CLICK", "TICK"
+        ]
+
+        return soundWords.contains(word)
+    }
+    
     
     static func recognizeText(
         in imageURL: URL
@@ -64,61 +98,73 @@ struct OCRService {
         // Erster Durchlauf: ganze Seite
         var allLines = try recognize(in: pageImage)
 
-        // Ausschnitte: jeweils 60 % der Bildbreite und -höhe
-        let tileWidth = max(1, Int(CGFloat(pageImage.width) * 0.6))
-        let tileHeight = max(1, Int(CGFloat(pageImage.height) * 0.6))
-
-        let width = pageImage.width
-        let height = pageImage.height
-
-        // Vier überlappende Bildausschnitte
-        let origins: [(Int, Int)] = [
-            (0, 0),
-            (width - tileWidth, 0),
-            (0, height - tileHeight),
-            (width - tileWidth, height - tileHeight)
-        ]
-
-        for (x, y) in origins {
-
-            let cropRect = CGRect(
-                x: CGFloat(x),
-                y: CGFloat(y),
-                width: CGFloat(tileWidth),
-                height: CGFloat(tileHeight)
-            )
-
-            guard let croppedImage = pageImage.cropping(
-                to: cropRect
-            ) else {
-                continue
-            }
-
-            // Ausschnitt separat analysieren
-            let cropLines = try recognize(in: croppedImage)
-
-            // Positionen zurück auf die ganze Comicseite übertragen
-            for line in cropLines {
-
-                let pageBox = mapToPage(
-                    line.boundingBox,
-                    cropRect: cropRect,
-                    pageSize: pageSize
-                )
-
-                allLines.append(
-                    OCRTextLine(
-                        text: line.text,
-                        boundingBox: pageBox,
-                        confidence: line.confidence
-                    )
-                )
-            }
-        }
+        
+//        // Ausschnitte: jeweils 60 % der Bildbreite und -höhe
+//        let tileWidth = max(1, Int(CGFloat(pageImage.width) * 0.6))
+//        let tileHeight = max(1, Int(CGFloat(pageImage.height) * 0.6))
+//
+//        let width = pageImage.width
+//        let height = pageImage.height
+//
+//        // Vier überlappende Bildausschnitte
+//        let origins: [(Int, Int)] = [
+//            (0, 0),
+//            (width - tileWidth, 0),
+//            (0, height - tileHeight),
+//            (width - tileWidth, height - tileHeight)
+//        ]
+//
+//        for (x, y) in origins {
+//
+//            let cropRect = CGRect(
+//                x: CGFloat(x),
+//                y: CGFloat(y),
+//                width: CGFloat(tileWidth),
+//                height: CGFloat(tileHeight)
+//            )
+//
+//            guard let croppedImage = pageImage.cropping(
+//                to: cropRect
+//            ) else {
+//                continue
+//            }
+//
+//            // Ausschnitt separat analysieren
+//            let cropLines = try recognize(in: croppedImage)
+//
+//            // Positionen zurück auf die ganze Comicseite übertragen
+//            for line in cropLines {
+//
+//                let pageBox = mapToPage(
+//                    line.boundingBox,
+//                    cropRect: cropRect,
+//                    pageSize: pageSize
+//                )
+//
+//                allLines.append(
+//                    OCRTextLine(
+//                        text: line.text,
+//                        boundingBox: pageBox,
+//                        confidence: line.confidence
+//                    )
+//                )
+//            }
+//        }
 
         // Doppelte Erkennungen entfernen
-        let uniqueLines = removeDuplicates(allLines)
+        //let uniqueLines = removeDuplicates(allLines)
+        let uniqueLines = allLines
+        
+#if DEBUG
+for line in uniqueLines {
+    if Self.looksLikeSoundEffect(line.text) {
+        print("Möglicher Soundeffekt: \(line.text)")
+    }
+}
+#endif
 
+        
+        
         // Von oben nach unten sortieren
         return uniqueLines.sorted {
             if $0.boundingBox.midY != $1.boundingBox.midY {
@@ -172,8 +218,63 @@ struct OCRService {
 
     
     
+    /// Version der Texterkennung. Erhöhen, wenn sich Vision-Einstellungen
+    /// oder die Bildvorbereitung ändern – gespeicherte Zeilen werden dann neu erkannt.
+    static let ocrVersion = 1
+
+    /// Komplette Seitenanalyse: Texterkennung, Gruppierung und – falls
+    /// aktiviert – Zuordnung zu Sprechblasen.
+    static func analyzePage(
+        at imageURL: URL,
+        detectBubbles: Bool
+    ) throws -> PageAnalysis {
+
+        let lines = try recognizeText(in: imageURL)
+
+        return analysis(for: lines, imageURL: imageURL, detectBubbles: detectBubbles)
+    }
+
+    /// Bildet Regionen aus bereits erkannten Zeilen (z. B. aus dem Speicher),
+    /// ohne die Texterkennung zu wiederholen. Ist das Bild nicht lesbar,
+    /// wird rein geometrisch gruppiert.
+    static func analysis(
+        for lines: [OCRTextLine],
+        imageURL: URL,
+        detectBubbles: Bool
+    ) -> PageAnalysis {
+
+        // Das Bild wird nur einmal geladen und von beiden Verfahren genutzt
+        let raster = PageRaster(contentsOf: imageURL)
+
+        let blocks = groupIntoBlocks(
+            lines,
+            separatorDetector: raster.map(BubbleSeparatorDetector.init(raster:))
+        )
+
+        let regions: [TextRegion]
+
+        if detectBubbles, let raster {
+            regions = BubbleDetectionService.regions(
+                lines: lines,
+                blocks: blocks,
+                raster: raster
+            )
+        } else {
+            regions = BubbleDetectionService.regionsWithoutBubbles(blocks: blocks)
+        }
+
+        return PageAnalysis(
+            ocrVersion: ocrVersion,
+            groupingVersion: BubbleDetectionService.version,
+            bubbleDetectionEnabled: detectBubbles,
+            lines: lines,
+            regions: regions
+        )
+    }
+
     static func groupIntoBlocks(
-        _ lines: [OCRTextLine]
+        _ lines: [OCRTextLine],
+        separatorDetector: BubbleSeparatorDetector? = nil
     ) -> [OCRTextBlock] {
 
         // Von oben nach unten sortieren
@@ -191,7 +292,11 @@ struct OCRService {
 
                 groups[index].contains { existingLine in
 
-                    areLinesRelated(line, existingLine)
+                    areLinesRelated(line, existingLine) &&
+                        separatorDetector?.hasSeparator(
+                            between: line.boundingBox,
+                            and: existingLine.boundingBox
+                        ) != true
                 }
             }
 

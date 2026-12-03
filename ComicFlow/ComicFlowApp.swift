@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import SwiftData
 
 @main
 struct ComicFlowApp: App {
@@ -13,5 +14,6 @@ struct ComicFlowApp: App {
         WindowGroup {
             ContentView()
         }
+        .modelContainer(for: Comic.self)
     }
 }
