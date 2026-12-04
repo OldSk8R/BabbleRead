@@ -10,6 +10,11 @@ import SwiftData
 
 @main
 struct ComicFlowApp: App {
+
+    init() {
+        ComicFont.register()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()

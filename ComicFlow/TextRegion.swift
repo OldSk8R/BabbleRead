@@ -108,6 +108,18 @@ nonisolated struct Bubble: Sendable, Codable {
 
     /// Hintergrundfarbe des Blaseninneren (0–1)
     let fillColor: RGBAColor
+
+    /// Vereinfachte Silhouette: linker/rechter Rand in einigen Höhen.
+    /// Erlaubt bei der Darstellung, die für den Text günstigste Fläche
+    /// innerhalb runder oder ovaler Blasen zu wählen.
+    var shape: [BubbleSpan]? = nil
+}
+
+/// Eine Zeile der Blasen-Silhouette (normierte Vision-Koordinaten)
+nonisolated struct BubbleSpan: Sendable, Codable {
+    let y: CGFloat
+    let minX: CGFloat
+    let maxX: CGFloat
 }
 
 nonisolated struct RGBAColor: Sendable, Codable, Equatable {

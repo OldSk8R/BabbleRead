@@ -18,6 +18,7 @@ struct ContentView: View {
     @State private var isImporting = false
     @State private var alertMessage: String?
     @State private var comicToDelete: Comic?
+    @State private var showingSettings = false
 
     private let columns = [
         GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20, alignment: .top)
@@ -63,6 +64,14 @@ struct ContentView: View {
             }
             .searchable(text: $searchText, prompt: "Comics durchsuchen")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Label("Einstellungen", systemImage: "gearshape")
+                    }
+                }
+
                 ToolbarItem(placement: .primaryAction) {
                     if isImporting {
                         ProgressView()
@@ -75,6 +84,10 @@ struct ContentView: View {
                     }
                 }
             }
+        }
+
+        .sheet(isPresented: $showingSettings) {
+            SettingsView()
         }
 
         // MARK: - Dateiauswahl

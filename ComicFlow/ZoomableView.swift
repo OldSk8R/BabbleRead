@@ -5,6 +5,14 @@
 
 import SwiftUI
 import UIKit
+import Observation
+
+/// Aktueller Zoomfaktor – für Inhalte, die unabhängig vom Zoom gleich groß
+/// bleiben sollen (z. B. Markierungspunkte).
+@Observable
+final class ZoomState {
+    var scale: CGFloat = 1
+}
 
 /// Macht SwiftUI-Inhalt per Pinch und Doppeltipp zoombar.
 ///
@@ -21,15 +29,20 @@ struct ZoomableView<Content: View>: UIViewRepresentable {
     /// Inaktive Seiten (nicht sichtbar in der TabView) werden zurückgesetzt.
     let isActive: Bool
 
+    /// Optional: erhält den aktuellen Zoomfaktor
+    var zoomState: ZoomState?
+
     private let content: Content
 
     init(
         contentSize: CGSize,
         isActive: Bool,
+        zoomState: ZoomState? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.contentSize = contentSize
         self.isActive = isActive
+        self.zoomState = zoomState
         self.content = content()
     }
 
@@ -44,6 +57,9 @@ struct ZoomableView<Content: View>: UIViewRepresentable {
 
         let scrollView = ZoomingScrollView(zoomedView: host.view)
         scrollView.contentAspectSize = contentSize
+        scrollView.onZoomChange = { [weak zoomState] scale in
+            zoomState?.scale = scale
+        }
         return scrollView
     }
 
@@ -71,6 +87,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     private var laidOutBoundsSize: CGSize = .zero
 
     private let doubleTapZoomScale: CGFloat = 2.5
+
+    var onZoomChange: ((CGFloat) -> Void)?
 
     var contentAspectSize: CGSize = .zero {
         didSet {
@@ -197,5 +215,6 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
+        onZoomChange?(zoomScale)
     }
 }

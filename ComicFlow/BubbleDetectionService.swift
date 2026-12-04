@@ -23,7 +23,7 @@ import Accelerate
 nonisolated enum BubbleDetectionService {
 
     /// Erhöhen, wenn sich Parameter oder Verfahren ändern.
-    static let version = 1
+    static let version = 2
 
     /// Maximaler Helligkeitsunterschied zum Hintergrund, der noch zur Fläche zählt
     fileprivate static let colorTolerance = 40
@@ -245,7 +245,6 @@ nonisolated private struct FloodFillDetector {
         var maxX = Int.min
         var minY = Int.max
         var maxY = Int.min
-        var colorSum = (r: 0, g: 0, b: 0)
         /// Pixelindizes – nur für mögliche Blasen behalten (nicht für offene Flächen)
         var pixels: [Int] = []
         /// Silhouette: äußerste linke/rechte Position je Pixelreihe (ab `minY`).
@@ -453,10 +452,6 @@ nonisolated private struct FloodFillDetector {
 
             if !area.isOpen {
                 area.pixels.append(index)
-                let color = raster.color(atIndex: index)
-                area.colorSum.r += color.r
-                area.colorSum.g += color.g
-                area.colorSum.b += color.b
             } else if !area.pixels.isEmpty {
                 area.pixels = []
             }
@@ -541,12 +536,7 @@ nonisolated private struct FloodFillDetector {
             kind = .speech
         }
 
-        let count = Double(max(area.pixels.count, 1))
-        let fillColor = RGBAColor(
-            red: Double(area.colorSum.r) / count / 255,
-            green: Double(area.colorSum.g) / count / 255,
-            blue: Double(area.colorSum.b) / count / 255
-        )
+        let fillColor = medianColor(of: area)
 
         let textBox = OCRTextBlock(lines: lines).boundingBox
 
@@ -595,7 +585,8 @@ nonisolated private struct FloodFillDetector {
         let bubble = Bubble(
             bounds: bounds,
             interior: interior,
-            fillColor: fillColor
+            fillColor: fillColor,
+            shape: shape(of: area, within: bounds)
         )
 
         return TextRegion(
@@ -606,6 +597,67 @@ nonisolated private struct FloodFillDetector {
                 of: lines.map(\.text).joined(separator: " ")
             )
         )
+    }
+
+    /// Median je Farbkanal. Robuster als der Mittelwert, da die Fläche auch
+    /// ähnlich helle, aber farbige Pixel enthalten kann (z. B. Leuchtränder).
+    private func medianColor(of area: Area) -> RGBAColor {
+
+        var histograms = [[Int]](repeating: [Int](repeating: 0, count: 256), count: 3)
+        var count = 0
+
+        // Jedes vierte Pixel reicht für eine stabile Schätzung
+        for index in stride(from: 0, to: area.pixels.count, by: 4) {
+            let color = raster.color(atIndex: area.pixels[index])
+            histograms[0][color.r] += 1
+            histograms[1][color.g] += 1
+            histograms[2][color.b] += 1
+            count += 1
+        }
+
+        func median(_ histogram: [Int]) -> Double {
+            var accumulated = 0
+            for (value, amount) in histogram.enumerated() {
+                accumulated += amount
+                if accumulated * 2 >= count {
+                    return Double(value) / 255
+                }
+            }
+            return 1
+        }
+
+        return RGBAColor(
+            red: median(histograms[0]),
+            green: median(histograms[1]),
+            blue: median(histograms[2])
+        )
+    }
+
+    /// Vereinfachte Silhouette mit 14 Zeilen, begrenzt auf `bounds`
+    private func shape(of area: Area, within bounds: CGRect) -> [BubbleSpan] {
+
+        let radius = BubbleDetectionService.erosionRadius
+        let rowCount = area.rowMin.count
+        let samples = 14
+
+        return (0..<samples).compactMap { sample in
+
+            let row = min(rowCount - 1, Int((Double(sample) + 0.5) / Double(samples) * Double(rowCount)))
+
+            guard area.rowMin[row] <= area.rowMax[row] else { return nil }
+
+            let y = 1 - (CGFloat(area.minY + row) + 0.5) / CGFloat(raster.height)
+            let minX = CGFloat(area.rowMin[row] - radius) / CGFloat(raster.width)
+            let maxX = CGFloat(area.rowMax[row] + 1 + radius) / CGFloat(raster.width)
+
+            guard y >= bounds.minY, y <= bounds.maxY else { return nil }
+
+            return BubbleSpan(
+                y: y,
+                minX: max(minX, bounds.minX),
+                maxX: min(maxX, bounds.maxX)
+            )
+        }
     }
 
     /// Weitet den Textbereich schrittweise auf, solange das Rechteck

@@ -6,30 +6,44 @@
 import SwiftUI
 import UIKit
 
-/// Eine Comicseite im Reader: asynchron geladenes Bild, Zoom und
-/// – falls vorhanden – die erkannten Textbereiche dieser Seite.
+/// Eine Comicseite im Reader: asynchron geladenes Bild, Zoom und –
+/// falls die Übersetzungsfunktion aktiv ist – die Übersetzungsebene.
 struct ComicPageView: View {
 
     let url: URL
     let imageCache: PageImageCache
     let isActive: Bool
+
+    /// nil = keine Markierungen/Übersetzungen anzeigen
     let analysis: PageAnalysis?
-    let onSelectRegion: (TextRegion) -> Void
+    let translationService: TranslationService
+    let markerStyle: MarkerStyle
+    let onTapRegion: (TextRegion) -> Void
+    let onShowDetails: (TextRegion) -> Void
 
     @State private var image: UIImage?
     @State private var loadFailed = false
+    @State private var zoomState = ZoomState()
 
     var body: some View {
         Group {
             if let image {
-                ZoomableView(contentSize: image.size, isActive: isActive) {
+                ZoomableView(
+                    contentSize: image.size,
+                    isActive: isActive,
+                    zoomState: zoomState
+                ) {
                     Image(uiImage: image)
                         .resizable()
                         .overlay {
                             if let analysis {
-                                OCROverlayView(
+                                TranslationOverlay(
                                     analysis: analysis,
-                                    onSelectRegion: onSelectRegion
+                                    service: translationService,
+                                    markerStyle: markerStyle,
+                                    zoomState: zoomState,
+                                    onTap: onTapRegion,
+                                    onShowDetails: onShowDetails
                                 )
                             }
                         }
@@ -56,68 +70,5 @@ struct ComicPageView: View {
             image = await imageCache.image(for: url)
             loadFailed = image == nil
         }
-    }
-}
-
-/// Übergangsdarstellung: antippbare Regionen (cyan) und ihr Platz für
-/// Übersetzungen (gelb). Wird durch die dezente Markierung ersetzt.
-/// Die Ansicht hat exakt die Größe des dargestellten Bildes.
-private struct OCROverlayView: View {
-
-    let analysis: PageAnalysis
-    let onSelectRegion: (TextRegion) -> Void
-
-    var body: some View {
-        GeometryReader { geometry in
-
-            let size = geometry.size
-
-            ForEach(analysis.regions) { region in
-
-                if let interior = region.bubble?.interior {
-                    let box = viewRect(for: interior, in: size)
-
-                    Rectangle()
-                        .stroke(.yellow, lineWidth: 2)
-                        .frame(width: box.width, height: box.height)
-                        .position(x: box.midX, y: box.midY)
-                        .allowsHitTesting(false)
-                }
-            }
-
-            ForEach(analysis.regions) { region in
-
-                let box = viewRect(for: region.displayBounds, in: size)
-
-                Button {
-                    onSelectRegion(region)
-                } label: {
-                    Rectangle()
-                        .fill(Color.blue.opacity(0.12))
-                        .overlay {
-                            Rectangle()
-                                .stroke(Color.cyan, lineWidth: 1)
-                        }
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .frame(
-                    width: max(box.width, 24),
-                    height: max(box.height, 24)
-                )
-                .position(x: box.midX, y: box.midY)
-                .accessibilityLabel(region.text)
-            }
-        }
-    }
-
-    /// Vision liefert normierte Koordinaten mit Ursprung unten links.
-    private func viewRect(for normalizedBox: CGRect, in size: CGSize) -> CGRect {
-        CGRect(
-            x: normalizedBox.minX * size.width,
-            y: (1 - normalizedBox.maxY) * size.height,
-            width: normalizedBox.width * size.width,
-            height: normalizedBox.height * size.height
-        )
     }
 }
