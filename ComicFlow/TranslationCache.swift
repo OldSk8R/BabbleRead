@@ -34,18 +34,23 @@ final class TranslationCache {
     let comicID: UUID
     let targetLanguage: String
 
-    /// Seitenschlüssel (Dateiname ohne Endung) → Übersetzungen
-    private var entries: [String: [CachedTranslation]]
+    /// Seitenschlüssel (Dateiname ohne Endung) → Übersetzungen.
+    /// Wird erst beim ersten Zugriff gelesen: Der Reader erzeugt den Cache
+    /// sofort beim Öffnen, und Festplattenzugriffe gehören nicht in die
+    /// Initialisierung einer View.
+    private lazy var entries: [String: [CachedTranslation]] = {
+        let url = Self.fileURL(comicID: comicID, targetLanguage: targetLanguage)
+        return (try? Data(contentsOf: url))
+            .flatMap { try? JSONDecoder().decode([String: [CachedTranslation]].self, from: $0) }
+            ?? [:]
+    }()
+
     private var saveTask: Task<Void, Never>?
+    private var hasChanges = false
 
     init(comicID: UUID, targetLanguage: String) {
         self.comicID = comicID
         self.targetLanguage = targetLanguage
-
-        let url = Self.fileURL(comicID: comicID, targetLanguage: targetLanguage)
-        self.entries = (try? Data(contentsOf: url))
-            .flatMap { try? JSONDecoder().decode([String: [CachedTranslation]].self, from: $0) }
-            ?? [:]
     }
 
     nonisolated static func fileURL(comicID: UUID, targetLanguage: String) -> URL {
@@ -92,6 +97,7 @@ final class TranslationCache {
         }
         pageEntries.append(entry)
         entries[pageKey] = pageEntries
+        hasChanges = true
 
         scheduleSave()
     }
@@ -135,13 +141,18 @@ final class TranslationCache {
     }
 
     private func write() {
-        guard let data = try? JSONEncoder().encode(entries) else {
-            return
-        }
+        // Ohne Änderungen nichts tun – sonst würde z. B. das Schließen des
+        // Readers den Speicher unnötig laden und neu schreiben
+        guard hasChanges else { return }
+        hasChanges = false
 
+        let snapshot = entries
         let url = Self.fileURL(comicID: comicID, targetLanguage: targetLanguage)
 
+        // Kodieren und Schreiben abseits des Main Threads
         Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+
             try? FileManager.default.createDirectory(
                 at: url.deletingLastPathComponent(),
                 withIntermediateDirectories: true

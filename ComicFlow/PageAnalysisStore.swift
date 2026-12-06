@@ -50,7 +50,14 @@ nonisolated enum PageAnalysisStore {
 
         if stored.groupingVersion == BubbleDetectionService.version,
            stored.bubbleDetectionEnabled == detectBubbles {
-            return stored
+
+            // Ältere Analysen ohne Seitenverhältnis einmalig ergänzen
+            guard stored.imageAspectRatio == nil else { return stored }
+
+            var updated = stored
+            updated.imageAspectRatio = OCRService.imageAspectRatio(of: pageURL)
+            try? save(updated, comicID: comicID, pageURL: pageURL)
+            return updated
         }
 
         let regrouped = OCRService.analysis(

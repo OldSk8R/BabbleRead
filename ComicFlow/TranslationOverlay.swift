@@ -26,6 +26,7 @@ struct TranslationOverlay: View {
                     region: region,
                     pageSize: geometry.size,
                     state: service.state(for: region),
+                    layout: service.layout(for: region),
                     isVisible: service.isVisible(region),
                     markerStyle: markerStyle,
                     zoomState: zoomState,
@@ -44,6 +45,7 @@ private struct RegionOverlay: View {
     let region: TextRegion
     let pageSize: CGSize
     let state: TranslationService.RegionState?
+    let layout: TranslationLayout?
     let isVisible: Bool
     let markerStyle: MarkerStyle
     let zoomState: ZoomState
@@ -56,10 +58,10 @@ private struct RegionOverlay: View {
 
         ZStack(alignment: .topLeading) {
 
-            if isVisible, case .translated(let translation) = state {
+            if isVisible, case .translated(let translation) = state, let layout {
                 TranslatedRegionView(
-                    region: region,
                     translation: translation,
+                    layout: layout,
                     pageSize: pageSize
                 )
                 .transition(.opacity)
@@ -77,6 +79,16 @@ private struct RegionOverlay: View {
         }
         .animation(.easeInOut(duration: 0.2), value: isVisible)
         .animation(.easeInOut(duration: 0.2), value: state)
+        .animation(.easeInOut(duration: 0.2), value: layout)
+    }
+
+    /// Übersetzung läuft – oder ist da, aber ihre Platzierung noch nicht
+    private var isWaitingForTranslation: Bool {
+        switch state {
+        case .loading: true
+        case .translated: layout == nil
+        default: false
+        }
     }
 
     /// Unsichtbare Tippfläche – mindestens 44 pt auf dem Bildschirm
@@ -108,7 +120,7 @@ private struct RegionOverlay: View {
         let inset = 5 * scale
 
         Group {
-            if isVisible, state == .loading {
+            if isVisible, isWaitingForTranslation {
                 ProgressView()
                     .controlSize(.mini)
                     .padding(3)
@@ -136,7 +148,7 @@ private struct RegionOverlay: View {
     }
 
     private var accessibilityText: String {
-        if isVisible, case .translated(let translation) = state {
+        if isVisible, case .translated(let translation) = state, layout != nil {
             return translation
         }
         return region.text
@@ -156,186 +168,61 @@ private struct RegionOverlay: View {
 
 /// Übersetzter Text innerhalb der Sprechblase.
 ///
-/// Mit erkannter Blase wird ihr Innenraum in der Blasenfarbe übermalt
-/// (deckt den Originaltext nahtlos ab) und die Übersetzung darin gesetzt.
-/// Ohne Blase erscheint eine kompakte Karte über dem Text. Passt der Text
-/// nicht hinein, wächst die Karte über die Blase hinaus.
+/// Die Platzierung wurde bereits im Hintergrund berechnet
+/// (`TranslationLayoutEngine`) – hier wird sie nur auf die aktuelle
+/// Darstellungsgröße umgerechnet. Mit erkannter Blase wird der Text in
+/// der Blasenfarbe gesetzt und deckt das Original nahtlos ab, sonst
+/// erscheint eine kompakte Karte.
 private struct TranslatedRegionView: View {
 
-    let region: TextRegion
     let translation: String
+    let layout: TranslationLayout
     let pageSize: CGSize
-
-    /// Untergrenze in Seitenpunkten (bei Zoom 1 noch gut lesbar)
-    private let minimumFontSize: CGFloat = 7
 
     var body: some View {
 
-        let layout = makeLayout()
+        let rect = scaled(layout.rect)
+        let fontSize = layout.fontSize * pageSize.height
+        let padding = layout.padding * pageSize.height
 
-        ZStack {
-            background(for: layout)
+        ZStack(alignment: .topLeading) {
+            background(rect: rect)
 
             Text(translation)
-                .font(ComicFont.font(size: layout.fontSize))
+                .font(ComicFont.font(size: fontSize))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(layout.textColor)
+                .foregroundStyle(textColor)
                 .minimumScaleFactor(0.6)
                 .lineLimit(nil)
-                .padding(layout.padding)
-                .frame(width: layout.rect.width, height: layout.rect.height)
+                .padding(padding)
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
         }
-        .frame(width: layout.rect.width, height: layout.rect.height)
-        .offset(x: layout.rect.minX, y: layout.rect.minY)
         .allowsHitTesting(false)
     }
 
-    // MARK: Layout
-
-    private struct Layout {
-        var rect: CGRect
-        var fontSize: CGFloat
-        var padding: CGFloat
-        var isExpandedCard: Bool
-        var textColor: Color
-    }
-
-    private func makeLayout() -> Layout {
-
-        let textRect = viewRect(for: region.boundingBox)
-
-        // Größte Schrift orientiert sich an der Originalbeschriftung –
-        // so wirkt eine komplett übersetzte Seite einheitlich.
-        let averageLineHeight = region.lines
-            .map { $0.boundingBox.height * pageSize.height }
-            .reduce(0, +) / CGFloat(max(region.lines.count, 1))
-        let maximumFontSize = max(minimumFontSize, averageLineHeight * 1.15)
-
-        if let bubble = region.bubble {
-
-            // Unter allen Flächen innerhalb der Blase die wählen, in der
-            // die Übersetzung am größten dargestellt werden kann
-            var best: (rect: CGRect, size: CGFloat)?
-
-            for candidate in candidateRects(in: bubble, around: textRect) {
-                let padding = min(candidate.width, candidate.height) * 0.04
-
-                guard let size = TranslationTextLayout.fittingFontSize(
-                    for: translation,
-                    in: candidate.insetBy(dx: padding, dy: padding).size.scaled(0.92),
-                    maximum: maximumFontSize,
-                    minimum: minimumFontSize
-                ) else {
-                    continue
-                }
-
-                if size > (best?.size ?? 0) + 0.2 {
-                    best = (candidate, size)
-                }
-            }
-
-            if let best {
-                return Layout(
-                    rect: best.rect,
-                    fontSize: best.size,
-                    padding: min(best.rect.width, best.rect.height) * 0.04,
-                    isExpandedCard: false,
-                    textColor: textColor(on: bubble.fillColor)
-                )
-            }
-        }
-
-        // Ohne Blase oder wenn es in der Blase zu eng ist: Karte
-        let baseRect = region.bubble.map { viewRect(for: $0.bounds) } ?? textRect.insetBy(dx: -4, dy: -3)
-
-        if region.bubble == nil,
-           let size = TranslationTextLayout.fittingFontSize(
-            for: translation,
-            in: baseRect.insetBy(dx: 4, dy: 3).size.scaled(0.95),
-            maximum: maximumFontSize,
-            minimum: minimumFontSize
-           ) {
-            return Layout(rect: baseRect, fontSize: size, padding: 4, isExpandedCard: false, textColor: .primary)
-        }
-
-        // Fallback: Karte wächst über den Originalbereich hinaus (auf Seite begrenzt)
-        let expanded = baseRect
-            .insetBy(dx: -baseRect.width * 0.3, dy: -baseRect.height * 0.3)
-            .intersection(CGRect(origin: .zero, size: pageSize))
-
-        let size = TranslationTextLayout.fittingFontSize(
-            for: translation,
-            in: expanded.insetBy(dx: 5, dy: 4).size.scaled(0.95),
-            maximum: maximumFontSize,
-            minimum: minimumFontSize
-        ) ?? minimumFontSize
-
-        return Layout(rect: expanded, fontSize: size, padding: 5, isExpandedCard: true, textColor: .primary)
-    }
-
-    /// Rechtecke innerhalb der Blasen-Silhouette, jeweils um die Textmitte:
-    /// von flach und breit bis hoch und schmal – dazu der gespeicherte Innenraum.
-    private func candidateRects(in bubble: Bubble, around textRect: CGRect) -> [CGRect] {
-
-        var candidates = [viewRect(for: bubble.interior).union(textRect.insetBy(dx: -2, dy: -2))]
-
-        guard let shape = bubble.shape, shape.count >= 3 else {
-            return candidates
-        }
-
-        // Silhouette in Seitenpunkte (von oben nach unten)
-        let rows = shape
-            .map { (y: (1 - $0.y) * pageSize.height, minX: $0.minX * pageSize.width, maxX: $0.maxX * pageSize.width) }
-            .sorted { $0.y < $1.y }
-
-        let spacing = (rows[rows.count - 1].y - rows[0].y) / CGFloat(rows.count - 1)
-        let centerY = textRect.midY
-
-        for halfHeight in stride(from: spacing, through: CGFloat(rows.count) * spacing / 2, by: spacing) {
-
-            let window = rows.filter { abs($0.y - centerY) <= halfHeight }
-            guard let left = window.map(\.minX).max(),
-                  let right = window.map(\.maxX).min(),
-                  let top = window.first?.y,
-                  let bottom = window.last?.y else {
-                continue
-            }
-
-            // Abstand zur Kontur: Die Silhouette ist nur in einzelnen Höhen
-            // bekannt, die Ecken des Rechtecks könnten sonst über die Linie ragen
-            let rect = CGRect(x: left, y: top, width: right - left, height: bottom - top)
-                .insetBy(dx: (right - left) * 0.07, dy: (bottom - top) * 0.06)
-
-            if rect.width > textRect.width * 0.5, rect.height > 4 {
-                candidates.append(rect)
-            }
-        }
-
-        return candidates
-    }
-
     @ViewBuilder
-    private func background(for layout: Layout) -> some View {
+    private func background(rect: CGRect) -> some View {
 
-        let cornerRadius = min(layout.rect.width, layout.rect.height) * 0.22
+        let cornerRadius = min(rect.width, rect.height) * 0.22
 
-        if let bubble = region.bubble, !layout.isExpandedCard {
+        switch layout.style {
+        case .bubble(let fill, _):
             // Nahtlos in der Farbe des Blaseninneren. Der Originaltext wird
             // separat abgedeckt, da die Textfläche anders geformt sein kann.
-            let textRect = viewRect(for: region.boundingBox).insetBy(dx: -2, dy: -2)
+            let cover = scaled(layout.textCover)
 
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: cornerRadius)
-                    .fill(Color(bubble.fillColor))
-                    .frame(width: layout.rect.width, height: layout.rect.height)
+            RoundedRectangle(cornerRadius: cornerRadius)
+                .fill(Color(fill))
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
 
-                RoundedRectangle(cornerRadius: 3)
-                    .fill(Color(bubble.fillColor))
-                    .frame(width: textRect.width, height: textRect.height)
-                    .offset(x: textRect.minX - layout.rect.minX, y: textRect.minY - layout.rect.minY)
-            }
-            .frame(width: layout.rect.width, height: layout.rect.height, alignment: .topLeading)
-        } else {
+            RoundedRectangle(cornerRadius: 3)
+                .fill(Color(fill))
+                .frame(width: cover.width, height: cover.height)
+                .offset(x: cover.minX, y: cover.minY)
+
+        case .card:
             RoundedRectangle(cornerRadius: min(cornerRadius, 10))
                 .fill(.regularMaterial)
                 .overlay {
@@ -343,27 +230,26 @@ private struct TranslatedRegionView: View {
                         .strokeBorder(.primary.opacity(0.15), lineWidth: 0.5)
                 }
                 .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
         }
     }
 
-    private func textColor(on fill: RGBAColor) -> Color {
-        let luminance = 0.299 * fill.red + 0.587 * fill.green + 0.114 * fill.blue
-        return luminance > 0.5 ? .black : .white
+    private var textColor: Color {
+        switch layout.style {
+        case .bubble(_, let darkText): darkText ? .black : .white
+        case .card: .primary
+        }
     }
 
-    private func viewRect(for box: CGRect) -> CGRect {
+    /// Normierte Koordinaten (oben links) → aktuelle Darstellungsgröße
+    private func scaled(_ rect: CGRect) -> CGRect {
         CGRect(
-            x: box.minX * pageSize.width,
-            y: (1 - box.maxY) * pageSize.height,
-            width: box.width * pageSize.width,
-            height: box.height * pageSize.height
+            x: rect.minX * pageSize.width,
+            y: rect.minY * pageSize.height,
+            width: rect.width * pageSize.width,
+            height: rect.height * pageSize.height
         )
-    }
-}
-
-private extension CGSize {
-    func scaled(_ factor: CGFloat) -> CGSize {
-        CGSize(width: width * factor, height: height * factor)
     }
 }
 

@@ -3,6 +3,19 @@ import SwiftUI
 import SwiftData
 import Translation
 import UIKit
+import os
+
+/// Seitenanalysen des geöffneten Comics.
+///
+/// Bewusst ein eigenes Observable statt `@State` im Reader: Trifft eine
+/// Analyse ein, sollen nur die betroffene Seite und die Leistenknöpfe neu
+/// zeichnen – nicht der ganze Reader samt `TabView`, die vielleicht gerade
+/// eine Seitenanimation ausführt.
+@Observable
+final class ReaderPageStore {
+    var analyses: [URL: PageAnalysis] = [:]
+    var analyzingPage: URL?
+}
 
 struct ComicReaderView: View {
 
@@ -12,14 +25,21 @@ struct ComicReaderView: View {
     @State private var currentPage: Int
     @State private var imageCache = PageImageCache()
     @State private var translationService: TranslationService
+    @State private var pageStore = ReaderPageStore()
+    @State private var analysisQueue = PageAnalysisQueue()
 
-    // Seitenanalysen – bleiben beim Blättern im Speicher
-    @State private var analyses: [URL: PageAnalysis] = [:]
-    @State private var analyzingPage: URL?
+    /// Seite, für die der Benutzer die Erkennung ausdrücklich angefordert hat
+    @State private var requestedAnalysis: URL?
 
     @State private var detailRegion: TextRegion?
     @State private var showingSettings = false
     @State private var errorMessage: String?
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    #if DEBUG
+    @State private var hitchMonitor = FrameHitchMonitor()
+    #endif
 
     @AppStorage(AppSettings.Key.translationEnabled)
     private var translationEnabled = AppSettings.translationEnabledDefault
@@ -36,6 +56,8 @@ struct ComicReaderView: View {
     @AppStorage(AppSettings.Key.markerStyle)
     private var markerStyle = AppSettings.markerStyleDefault
 
+    /// Bewusst ohne Festplattenzugriffe (außer der kurzen Seitenliste):
+    /// Der Initializer kann von SwiftUI jederzeit erneut aufgerufen werden.
     init(comic: Comic) {
         self.comic = comic
         self.pages = comic.pageURLs
@@ -55,13 +77,9 @@ struct ComicReaderView: View {
         pages.indices.contains(currentPage) ? pages[currentPage] : nil
     }
 
-    private var currentAnalysis: PageAnalysis? {
-        currentPageURL.flatMap { analyses[$0] }
-    }
-
     /// Ändert sich einer dieser Werte, wird die aktuelle Seite neu vorbereitet
     private var analysisTrigger: String {
-        "\(currentPage)-\(translationEnabled)-\(detectBubbles)-\(autoRecognizeText)"
+        "\(currentPage)-\(translationEnabled)-\(detectBubbles)-\(autoRecognizeText)-\(requestedAnalysis?.lastPathComponent ?? "")"
     }
 
     var body: some View {
@@ -84,7 +102,21 @@ struct ComicReaderView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Titel und Buttons auf dem schwarzen Hintergrund lesbar halten
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbar { toolbarContent }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ReaderToolbarButtons(
+                    pageURL: currentPageURL,
+                    hasPages: !pages.isEmpty,
+                    translationEnabled: translationEnabled,
+                    autoRecognizeText: autoRecognizeText,
+                    store: pageStore,
+                    service: translationService,
+                    onRecognize: { requestedAnalysis = currentPageURL },
+                    onTogglePageTranslation: togglePageTranslation,
+                    onShowSettings: { showingSettings = true }
+                )
+            }
+        }
 
         .overlay(alignment: .bottom) {
             if let detailRegion {
@@ -101,21 +133,46 @@ struct ComicReaderView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: detailRegion?.id)
 
-        .onChange(of: currentPage, initial: true) { _, newPage in
+        .onChange(of: currentPage, initial: true) { oldPage, newPage in
+            PerformanceLog.signposter.emitEvent(
+                "PageSettled",
+                "\(oldPage) → \(newPage), \(pages[safe: newPage].flatMap(imageCache.cachedImage) == nil ? "cold" : "warm")"
+            )
+
             detailRegion = nil
-            comic.lastReadPage = newPage
             translationService.pageDidChange()
-            prefetchNeighbors(of: newPage)
+            imageCache.updatePrefetchWindow(
+                around: newPage,
+                in: pages,
+                movingForward: newPage >= oldPage
+            )
         }
 
-        // Seite vorbereiten: gespeicherte Analyse laden oder Text erkennen
+        // Seite vorbereiten: gespeicherte Analyse laden oder Text erkennen.
+        // Wird beim Blättern abgebrochen – samt einer noch wartenden Erkennung.
         .task(id: analysisTrigger) {
             await prepareCurrentPage()
         }
 
+        // Lesestand erst speichern, wenn der Benutzer auf der Seite verweilt.
+        // Jeder Schreibvorgang aktualisiert die Bibliothek – beim zügigen
+        // Blättern würde das bei jeder Seite den ganzen Reader neu aufbauen.
+        .task(id: currentPage) {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            saveReadingPosition()
+        }
+
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                saveReadingPosition()
+                translationService.flush()
+            }
+        }
+
         .onChange(of: detectBubbles) {
             // Regionen werden mit der neuen Einstellung neu gebildet
-            analyses = [:]
+            pageStore.analyses = [:]
             translationService.hideAll()
         }
 
@@ -135,7 +192,17 @@ struct ComicReaderView: View {
             await translationService.processPendingRequests(using: session)
         }
 
+        .onAppear {
+            #if DEBUG
+            hitchMonitor.start()
+            #endif
+        }
+
         .onDisappear {
+            #if DEBUG
+            hitchMonitor.stop()
+            #endif
+            saveReadingPosition()
             translationService.flush()
         }
 
@@ -158,79 +225,34 @@ struct ComicReaderView: View {
         }
     }
 
-    // MARK: - Werkzeugleiste
-
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-
-        ToolbarItemGroup(placement: .topBarTrailing) {
-
-            if translationEnabled {
-
-                if analyzingPage != nil, analyzingPage == currentPageURL {
-                    ProgressView()
-                        .accessibilityLabel("Text wird erkannt")
-                } else if currentAnalysis == nil, !autoRecognizeText {
-                    Button {
-                        Task { await analyzeCurrentPage() }
-                    } label: {
-                        Label("Text erkennen", systemImage: "text.viewfinder")
-                    }
-                    .disabled(pages.isEmpty)
-                }
-
-                // Ein Schritt hin zur Übersetzung – und ein Schritt zurück zum Original
-                Button {
-                    togglePageTranslation()
-                } label: {
-                    if translationService.hasVisibleTranslations || translationService.isPageModeActive {
-                        Label("Original anzeigen", systemImage: "translate")
-                            .symbolVariant(.circle.fill)
-                    } else {
-                        Label("Seite übersetzen", systemImage: "translate")
-                    }
-                }
-                .disabled(pages.isEmpty)
-            }
-
-            Button {
-                showingSettings = true
-            } label: {
-                Label("Einstellungen", systemImage: "gearshape")
-            }
-        }
-    }
-
     // MARK: - Seiten
 
     private var pager: some View {
 
         VStack(spacing: 0) {
 
-            TabView(selection: $currentPage) {
-
-                ForEach(Array(pages.enumerated()), id: \.element) { index, url in
-
-                    ComicPageView(
-                        url: url,
-                        imageCache: imageCache,
-                        isActive: index == currentPage,
-                        analysis: translationEnabled ? analyses[url] : nil,
-                        translationService: translationService,
-                        markerStyle: markerStyle,
-                        onTapRegion: { region in
-                            detailRegion = nil
-                            translationService.toggle(region, pageKey: Self.pageKey(for: url))
-                        },
-                        onShowDetails: { region in
-                            detailRegion = region
-                        }
+            ReaderPager(
+                pages: pages,
+                currentPage: $currentPage,
+                imageCache: imageCache,
+                store: pageStore,
+                translationService: translationService,
+                showsTranslationLayer: translationEnabled,
+                markerStyle: markerStyle,
+                onTapRegion: { region, url, aspectRatio in
+                    detailRegion = nil
+                    translationService.toggle(
+                        region,
+                        pageKey: Self.pageKey(for: url),
+                        pageAspectRatio: aspectRatio
                     )
-                    .tag(index)
+                },
+                onShowDetails: { region in
+                    detailRegion = region
                 }
-            }
-            // Bei vielen Seiten sind Punkte nutzlos – die Seitenzahl reicht
-            .tabViewStyle(.page(indexDisplayMode: .never))
+            )
+            // Nur neu auswerten, wenn sich Seite oder Darstellung wirklich ändern
+            .equatable()
 
             Text("Seite \(currentPage + 1) von \(pages.count)")
                 .font(.caption)
@@ -240,12 +262,10 @@ struct ComicReaderView: View {
         }
     }
 
-    private func prefetchNeighbors(of page: Int) {
-        let neighbors = [page - 1, page + 1, page + 2]
-            .filter(pages.indices.contains)
-            .map { pages[$0] }
-
-        imageCache.prefetch(neighbors)
+    private func saveReadingPosition() {
+        if comic.lastReadPage != currentPage {
+            comic.lastReadPage = currentPage
+        }
     }
 
     // MARK: - Analyse
@@ -256,21 +276,32 @@ struct ComicReaderView: View {
             return
         }
 
-        if analyses[pageURL] == nil {
+        if pageStore.analyses[pageURL] == nil {
             await loadStoredAnalysis(for: pageURL)
         }
 
-        if analyses[pageURL] == nil, autoRecognizeText {
+        let wantsAnalysis = autoRecognizeText
+            || requestedAnalysis == pageURL
+            || translationService.isPageModeActive
+
+        if pageStore.analyses[pageURL] == nil, wantsAnalysis {
+
             // Bei schnellem Blättern keine Erkennung für übersprungene Seiten
-            try? await Task.sleep(for: .milliseconds(400))
+            if requestedAnalysis != pageURL {
+                try? await Task.sleep(for: .milliseconds(400))
+            }
             guard !Task.isCancelled else { return }
 
-            await analyzeCurrentPage()
+            await analyze(pageURL)
         }
 
         // „Seite übersetzen“ bleibt beim Blättern aktiv
-        if translationService.isPageModeActive, let analysis = analyses[pageURL] {
-            translationService.showPage(analysis.regions, pageKey: Self.pageKey(for: pageURL))
+        if translationService.isPageModeActive, let analysis = pageStore.analyses[pageURL] {
+            translationService.showPage(
+                analysis.regions,
+                pageKey: Self.pageKey(for: pageURL),
+                pageAspectRatio: CGFloat(analysis.imageAspectRatio ?? 0.65)
+            )
         }
     }
 
@@ -280,7 +311,11 @@ struct ComicReaderView: View {
         let bubbles = detectBubbles
 
         let result = await Task.detached(priority: .userInitiated) {
-            PageAnalysisStore.loadOrRegroup(
+            let signpostID = PerformanceLog.signposter.makeSignpostID()
+            let state = PerformanceLog.signposter.beginInterval("AnalysisLoad", id: signpostID)
+            defer { PerformanceLog.signposter.endInterval("AnalysisLoad", state) }
+
+            return PageAnalysisStore.loadOrRegroup(
                 comicID: comicID,
                 pageURL: pageURL,
                 detectBubbles: bubbles
@@ -288,39 +323,35 @@ struct ComicReaderView: View {
         }.value
 
         // Eine inzwischen abgeschlossene Erkennung hat Vorrang
-        if let result, analyses[pageURL] == nil {
-            analyses[pageURL] = result
+        if let result, pageStore.analyses[pageURL] == nil {
+            pageStore.analyses[pageURL] = result
         }
     }
 
-    private func analyzeCurrentPage() async {
+    /// Erkennung über die serielle Warteschlange: höchstens eine gleichzeitig,
+    /// niedrige Priorität, abgebrochen sobald der Benutzer weiterblättert.
+    private func analyze(_ pageURL: URL) async {
 
-        guard let pageURL = currentPageURL, analyzingPage != pageURL else {
-            return
-        }
-
-        analyzingPage = pageURL
+        pageStore.analyzingPage = pageURL
         defer {
-            if analyzingPage == pageURL {
-                analyzingPage = nil
+            if pageStore.analyzingPage == pageURL {
+                pageStore.analyzingPage = nil
             }
         }
 
-        let comicID = comic.id
-        let bubbles = detectBubbles
-
         do {
-            // OCR, Sprechblasenerkennung und Speichern laufen im Hintergrund
-            let analysis = try await Task.detached(priority: .userInitiated) {
-                let analysis = try OCRService.analyzePage(at: pageURL, detectBubbles: bubbles)
+            let analysis = try await analysisQueue.analyze(
+                pageURL: pageURL,
+                comicID: comic.id,
+                detectBubbles: detectBubbles
+            )
+            pageStore.analyses[pageURL] = analysis
 
-                // Ein Speicherfehler soll das Ergebnis nicht verwerfen
-                try? PageAnalysisStore.save(analysis, comicID: comicID, pageURL: pageURL)
-                return analysis
-            }.value
-
-            analyses[pageURL] = analysis
-
+            if requestedAnalysis == pageURL {
+                requestedAnalysis = nil
+            }
+        } catch is CancellationError {
+            // Seite verlassen – kein Fehler
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -338,22 +369,135 @@ struct ComicReaderView: View {
 
         guard let pageURL = currentPageURL else { return }
 
-        if let analysis = analyses[pageURL] {
-            translationService.showPage(analysis.regions, pageKey: Self.pageKey(for: pageURL))
+        if let analysis = pageStore.analyses[pageURL] {
+            translationService.showPage(
+                analysis.regions,
+                pageKey: Self.pageKey(for: pageURL),
+                pageAspectRatio: CGFloat(analysis.imageAspectRatio ?? 0.65)
+            )
         } else {
-            // Seite noch nicht analysiert: Seitenmodus vormerken, die
-            // Übersetzung startet, sobald die Analyse vorliegt
+            // Seite noch nicht analysiert: Seitenmodus vormerken – die
+            // Seitenvorbereitung erkennt den Text und übersetzt danach
             translationService.activatePageMode()
-            Task {
-                await analyzeCurrentPage()
-                await prepareCurrentPage()
-            }
+            requestedAnalysis = pageURL
         }
     }
 
     /// Seitenschlüssel für den Übersetzungsspeicher (z. B. „00003“)
     static func pageKey(for url: URL) -> String {
         url.deletingPathExtension().lastPathComponent
+    }
+}
+
+// MARK: - Seitenansicht
+
+/// Die blätterbare Seitenansicht.
+///
+/// Das Blättern selbst übernimmt `PagedReaderView` (UIKit), da `TabView(.page)`
+/// gelegentlich zwischen zwei Seiten stehen blieb. Zusätzlich wird die Ansicht
+/// per `Equatable` nur aktualisiert, wenn sich ihre sichtbaren Eingaben
+/// tatsächlich ändern – unnötige Neuauswertungen (z. B. beim Speichern des
+/// Lesestands, das die Bibliothek neu zeichnen lässt) erreichen sie nicht.
+/// Die Closures greifen auf dieselben, langlebigen Objekte zu und werden
+/// deshalb beim Vergleich bewusst ignoriert.
+private struct ReaderPager: View, Equatable {
+
+    let pages: [URL]
+    @Binding var currentPage: Int
+    let imageCache: PageImageCache
+    let store: ReaderPageStore
+    let translationService: TranslationService
+    let showsTranslationLayer: Bool
+    let markerStyle: MarkerStyle
+    let onTapRegion: (TextRegion, URL, CGFloat) -> Void
+    let onShowDetails: (TextRegion) -> Void
+
+    nonisolated static func == (lhs: ReaderPager, rhs: ReaderPager) -> Bool {
+        MainActor.assumeIsolated {
+            lhs.pages == rhs.pages
+                && lhs.currentPage == rhs.currentPage
+                && lhs.showsTranslationLayer == rhs.showsTranslationLayer
+                && lhs.markerStyle == rhs.markerStyle
+                && lhs.imageCache === rhs.imageCache
+                && lhs.store === rhs.store
+                && lhs.translationService === rhs.translationService
+        }
+    }
+
+    var body: some View {
+
+        PagedReaderView(pageCount: pages.count, currentPage: $currentPage) { index in
+
+            let url = pages[index]
+
+            ComicPageView(
+                url: url,
+                imageCache: imageCache,
+                isActive: index == currentPage,
+                store: store,
+                showsTranslationLayer: showsTranslationLayer,
+                translationService: translationService,
+                markerStyle: markerStyle,
+                onTapRegion: { region, aspectRatio in
+                    onTapRegion(region, url, aspectRatio)
+                },
+                onShowDetails: onShowDetails
+            )
+        }
+    }
+}
+
+// MARK: - Werkzeugleiste
+
+/// Eigene View, damit Änderungen an Analyse- und Übersetzungszustand nur
+/// die Knöpfe neu zeichnen – nicht den Reader.
+private struct ReaderToolbarButtons: View {
+
+    let pageURL: URL?
+    let hasPages: Bool
+    let translationEnabled: Bool
+    let autoRecognizeText: Bool
+    let store: ReaderPageStore
+    let service: TranslationService
+    let onRecognize: () -> Void
+    let onTogglePageTranslation: () -> Void
+    let onShowSettings: () -> Void
+
+    var body: some View {
+
+        if translationEnabled {
+
+            if let pageURL, store.analyzingPage == pageURL {
+                ProgressView()
+                    .accessibilityLabel("Text wird erkannt")
+            } else if let pageURL, store.analyses[pageURL] == nil, !autoRecognizeText {
+                Button(action: onRecognize) {
+                    Label("Text erkennen", systemImage: "text.viewfinder")
+                }
+                .disabled(!hasPages)
+            }
+
+            // Ein Schritt hin zur Übersetzung – und ein Schritt zurück zum Original
+            Button(action: onTogglePageTranslation) {
+                if service.hasVisibleTranslations || service.isPageModeActive {
+                    Label("Original anzeigen", systemImage: "translate")
+                        .symbolVariant(.circle.fill)
+                } else {
+                    Label("Seite übersetzen", systemImage: "translate")
+                }
+            }
+            .disabled(!hasPages)
+        }
+
+        Button(action: onShowSettings) {
+            Label("Einstellungen", systemImage: "gearshape")
+        }
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }
 

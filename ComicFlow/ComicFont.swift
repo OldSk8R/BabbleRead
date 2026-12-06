@@ -13,7 +13,7 @@ import CoreText
 /// Die Schrift wird zur Laufzeit registriert – dadurch ist kein
 /// `UIAppFonts`-Eintrag in der Info.plist nötig. Ist sie nicht verfügbar,
 /// wird SF Pro Rounded verwendet.
-enum ComicFont {
+nonisolated enum ComicFont {
 
     static let postScriptName = "ComicNeue-Bold"
 
@@ -46,11 +46,9 @@ enum ComicFont {
 /// Berechnet die größte Schriftgröße, mit der ein Text in eine Fläche passt.
 ///
 /// Gemessen wird mit derselben Schrift, Ausrichtung und demselben
-/// Zeilenumbruch wie bei der Darstellung. Ergebnisse werden zwischengespeichert,
-/// da sich Text und Fläche beim Zoomen nicht ändern.
-enum TranslationTextLayout {
-
-    private static var cache: [String: CGFloat?] = [:]
+/// Zeilenumbruch wie bei der Darstellung. Thread-sicher – wird von
+/// `TranslationLayoutEngine` im Hintergrund aufgerufen.
+nonisolated enum TranslationTextLayout {
 
     /// - Returns: Schriftgröße oder `nil`, wenn der Text selbst mit
     ///   `minimum` nicht in die Fläche passt
@@ -63,12 +61,6 @@ enum TranslationTextLayout {
 
         guard size.width > 4, size.height > 4, maximum >= minimum else {
             return nil
-        }
-
-        let key = "\(text)|\(Int(size.width))x\(Int(size.height))|\(Int(maximum * 10))|\(Int(minimum * 10))"
-
-        if let cached = cache[key] {
-            return cached
         }
 
         let result: CGFloat?
@@ -94,10 +86,6 @@ enum TranslationTextLayout {
             result = low
         }
 
-        if cache.count > 2000 {
-            cache.removeAll()
-        }
-        cache[key] = result
         return result
     }
 
@@ -135,7 +123,7 @@ enum TranslationTextLayout {
 }
 
 private extension Substring {
-    func size(with font: UIFont) -> CGFloat {
+    nonisolated func size(with font: UIFont) -> CGFloat {
         ceil((String(self) as NSString).size(withAttributes: [.font: font]).width)
     }
 }

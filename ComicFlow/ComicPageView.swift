@@ -5,6 +5,7 @@
 
 import SwiftUI
 import UIKit
+import os
 
 /// Eine Comicseite im Reader: asynchron geladenes Bild, Zoom und –
 /// falls die Übersetzungsfunktion aktiv ist – die Übersetzungsebene.
@@ -14,12 +15,19 @@ struct ComicPageView: View {
     let imageCache: PageImageCache
     let isActive: Bool
 
-    /// nil = keine Markierungen/Übersetzungen anzeigen
-    let analysis: PageAnalysis?
+    /// Die Seite liest ihre Analyse selbst aus dem Store – so zeichnet bei
+    /// eintreffenden Ergebnissen nur sie neu, nicht der ganze Reader
+    let store: ReaderPageStore
+    let showsTranslationLayer: Bool
     let translationService: TranslationService
     let markerStyle: MarkerStyle
-    let onTapRegion: (TextRegion) -> Void
+    /// Region + Seitenverhältnis (für die Platzierung der Übersetzung)
+    let onTapRegion: (TextRegion, CGFloat) -> Void
     let onShowDetails: (TextRegion) -> Void
+
+    private var analysis: PageAnalysis? {
+        showsTranslationLayer ? store.analyses[url] : nil
+    }
 
     @State private var image: UIImage?
     @State private var loadFailed = false
@@ -42,7 +50,9 @@ struct ComicPageView: View {
                                     service: translationService,
                                     markerStyle: markerStyle,
                                     zoomState: zoomState,
-                                    onTap: onTapRegion,
+                                    onTap: { region in
+                                        onTapRegion(region, image.size.width / max(image.size.height, 1))
+                                    },
                                     onShowDetails: onShowDetails
                                 )
                             }
@@ -67,8 +77,15 @@ struct ComicPageView: View {
                 return
             }
 
-            image = await imageCache.image(for: url)
-            loadFailed = image == nil
+            let loaded = await imageCache.image(for: url)
+
+            // Eine inzwischen wiederverwendete Ansicht zeigt eine andere Seite –
+            // dann das Ergebnis nicht übernehmen
+            guard !Task.isCancelled else { return }
+
+            image = loaded
+            loadFailed = loaded == nil
+            PerformanceLog.signposter.emitEvent("PageDisplayed", "\(url.lastPathComponent)")
         }
     }
 }

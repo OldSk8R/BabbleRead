@@ -88,7 +88,13 @@ nonisolated struct OCRService {
     ) throws -> [OCRTextLine] {
 
         // Vorhandene Bildvorbereitung verwenden
+        // Abbruch prüfen, bevor die teuren Schritte beginnen (z. B. wenn der
+        // Benutzer bereits weitergeblättert hat)
+        try Task.checkCancellation()
+
         let pageImage = try prepareImage(from: imageURL)
+
+        try Task.checkCancellation()
 
         let pageSize = CGSize(
             width: CGFloat(pageImage.width),
@@ -194,6 +200,10 @@ for line in uniqueLines {
 
         request.usesLanguageCorrection = true
 
+        // Weniger CPU/GPU-Konkurrenz mit der Darstellung (Seitenanimation).
+        // Ändert nicht das Ergebnis, nur die Ressourcennutzung.
+        request.preferBackgroundProcessing = true
+
         let handler = VNImageRequestHandler(
             cgImage: image,
             options: [:]
@@ -218,6 +228,14 @@ for line in uniqueLines {
 
     
     
+    /// Ein gemeinsamer Core-Image-Kontext (Apple rät davon ab, viele zu erzeugen).
+    /// Niedrige GPU-Priorität: Die Bildvorbereitung darf die Animationen der
+    /// Oberfläche nicht ausbremsen.
+    private static let imageContext = CIContext(options: [
+        .priorityRequestLow: true,
+        .cacheIntermediates: false
+    ])
+
     /// Version der Texterkennung. Erhöhen, wenn sich Vision-Einstellungen
     /// oder die Bildvorbereitung ändern – gespeicherte Zeilen werden dann neu erkannt.
     static let ocrVersion = 1
@@ -268,8 +286,25 @@ for line in uniqueLines {
             groupingVersion: BubbleDetectionService.version,
             bubbleDetectionEnabled: detectBubbles,
             lines: lines,
-            regions: regions
+            regions: regions,
+            imageAspectRatio: raster.map { Double($0.width) / Double($0.height) }
+                ?? imageAspectRatio(of: imageURL)
         )
+    }
+
+    /// Seitenverhältnis aus dem Bild-Header – ohne das Bild zu dekodieren
+    static func imageAspectRatio(of url: URL) -> Double? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Double,
+              let height = properties[kCGImagePropertyPixelHeight] as? Double,
+              height > 0 else {
+            return nil
+        }
+
+        // EXIF-Ausrichtung 5–8 bedeutet: Breite und Höhe sind vertauscht
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return orientation >= 5 ? height / width : width / height
     }
 
     static func groupIntoBlocks(
@@ -568,7 +603,7 @@ for line in uniqueLines {
         }
 
         // Bearbeitetes Bild erzeugen
-        let context = CIContext()
+        let context = Self.imageContext
 
         guard let result = context.createCGImage(
             image,

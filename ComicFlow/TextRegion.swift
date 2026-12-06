@@ -147,4 +147,8 @@ nonisolated struct PageAnalysis: Sendable, Codable {
     let lines: [OCRTextLine]
 
     let regions: [TextRegion]
+
+    /// Breite / Höhe der Seite – für die Platzierung von Übersetzungen.
+    /// Bei älteren gespeicherten Analysen fehlt der Wert (siehe `PageAnalysisStore`).
+    var imageAspectRatio: Double? = nil
 }

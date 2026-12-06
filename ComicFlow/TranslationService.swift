@@ -30,6 +30,9 @@ final class TranslationService {
     /// Regionen, deren Übersetzung gerade eingeblendet ist
     private(set) var visibleRegionIDs: Set<String> = []
 
+    /// Im Hintergrund berechnete Platzierung je Region-ID
+    private(set) var layouts: [String: TranslationLayout] = [:]
+
     /// „Seite übersetzen“ ist aktiv – bleibt beim Blättern aktiv
     private(set) var isPageModeActive = false
 
@@ -43,6 +46,7 @@ final class TranslationService {
     @ObservationIgnored private var sessions: [String: TranslationSession] = [:]
     @ObservationIgnored private var pendingRequests: [(region: TextRegion, pageKey: String)] = []
     @ObservationIgnored private var pageTask: Task<Void, Never>?
+    @ObservationIgnored private var pageAspectRatios: [String: CGFloat] = [:]
 
     init(comicID: UUID, targetLanguage: String) {
         self.comicID = comicID
@@ -62,10 +66,16 @@ final class TranslationService {
         states[region.id]
     }
 
+    func layout(for region: TextRegion) -> TranslationLayout? {
+        layouts[region.id]
+    }
+
     // MARK: - Benutzeraktionen
 
     /// Einzelne Region ein- bzw. ausblenden (Antippen)
-    func toggle(_ region: TextRegion, pageKey: String) {
+    func toggle(_ region: TextRegion, pageKey: String, pageAspectRatio: CGFloat) {
+        pageAspectRatios[pageKey] = pageAspectRatio
+
         if visibleRegionIDs.contains(region.id) {
             visibleRegionIDs.remove(region.id)
             return
@@ -82,7 +92,8 @@ final class TranslationService {
     }
 
     /// Alle Regionen einer Seite übersetzen und einblenden
-    func showPage(_ regions: [TextRegion], pageKey: String) {
+    func showPage(_ regions: [TextRegion], pageKey: String, pageAspectRatio: CGFloat) {
+        pageAspectRatios[pageKey] = pageAspectRatio
         isPageModeActive = true
         visibleRegionIDs.formUnion(regions.map(\.id))
         translate(regions, pageKey: pageKey, cancellable: true)
@@ -104,7 +115,8 @@ final class TranslationService {
     /// der alten Seite ausblenden. Der Seitenmodus bleibt bestehen.
     func pageDidChange() {
         cancelPageWork()
-        if !isPageModeActive {
+        // Nur ändern, wenn nötig – jede Änderung löst Neuauswertungen aus
+        if !isPageModeActive, !visibleRegionIDs.isEmpty {
             visibleRegionIDs.removeAll()
         }
     }
@@ -119,6 +131,7 @@ final class TranslationService {
         cache = TranslationCache(comicID: comicID, targetLanguage: language)
         sessions = [:]
         states = [:]
+        layouts = [:]
         pendingRequests = []
         downloadConfiguration = nil
         visibleRegionIDs.removeAll()
@@ -131,10 +144,20 @@ final class TranslationService {
     #if DEBUG
     /// Nur für Vorschauen und Tests: Übersetzungen ohne Translation-Framework
     /// setzen (das im Simulator nicht verfügbar ist).
-    func setPreviewTranslations(_ translations: [String: String]) {
-        for (id, translation) in translations {
-            states[id] = .translated(translation)
-            visibleRegionIDs.insert(id)
+    func setPreviewTranslations(
+        _ translations: [String: String],
+        regions: [TextRegion],
+        pageAspectRatio: CGFloat
+    ) {
+        for region in regions {
+            guard let translation = translations[region.id] else { continue }
+            states[region.id] = .translated(translation)
+            visibleRegionIDs.insert(region.id)
+            layouts[region.id] = TranslationLayoutEngine.layout(
+                for: region,
+                translation: translation,
+                pageAspectRatio: pageAspectRatio
+            )
         }
     }
     #endif
@@ -157,7 +180,7 @@ final class TranslationService {
             }
 
             if let cached = cache.translation(for: region, pageKey: pageKey) {
-                states[region.id] = .translated(cached)
+                deliver(cached, for: region, pageKey: pageKey)
             } else {
                 missing.append(region)
             }
@@ -198,7 +221,7 @@ final class TranslationService {
 
             // Text ist bereits in der Zielsprache
             if source.languageCode == target.languageCode {
-                group.forEach { states[$0.id] = .translated($0.text) }
+                group.forEach { deliver($0.text, for: $0, pageKey: pageKey) }
                 continue
             }
 
@@ -268,7 +291,7 @@ final class TranslationService {
                 }
 
                 let translation = Self.restoredCase(response.targetText, original: region.text)
-                states[id] = .translated(translation)
+                deliver(translation, for: region, pageKey: pageKey)
 
                 cache.store(
                     translation,
@@ -287,6 +310,35 @@ final class TranslationService {
     }
 
     // MARK: - Hilfsfunktionen
+
+    /// Übersetzung übernehmen und ihre Platzierung im Hintergrund berechnen.
+    /// Eingeblendet wird erst, wenn das Layout vorliegt – so bleibt die
+    /// aufwendige Schriftgrößen-Suche vom Main Thread fern.
+    private func deliver(_ translation: String, for region: TextRegion, pageKey: String) {
+
+        states[region.id] = .translated(translation)
+
+        let aspectRatio = pageAspectRatios[pageKey] ?? 0.65
+        let language = targetLanguage
+
+        Task { [weak self] in
+            // Berechnung im Hintergrund, Übernahme auf dem MainActor
+            let layout = await Task.detached(priority: .userInitiated) {
+                TranslationLayoutEngine.layout(
+                    for: region,
+                    translation: translation,
+                    pageAspectRatio: aspectRatio
+                )
+            }.value
+
+            // Zielsprache inzwischen gewechselt → Ergebnis verwerfen
+            guard let self, self.targetLanguage == language,
+                  self.states[region.id] == .translated(translation) else {
+                return
+            }
+            self.layouts[region.id] = layout
+        }
+    }
 
     private func requestDownload(source: Locale.Language, target: Locale.Language) {
         if downloadConfiguration?.source == source,
