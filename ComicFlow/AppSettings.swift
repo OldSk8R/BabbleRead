@@ -16,6 +16,8 @@ nonisolated enum AppSettings {
         static let detectBubbles = "detectBubbles"
         static let autoRecognizeText = "autoRecognizeText"
         static let markerStyle = "markerStyle"
+        static let librarySortOrder = "librarySortOrder"
+        static let libraryGroupedBySeries = "libraryGroupedBySeries"
     }
 
     static let translationEnabledDefault = true

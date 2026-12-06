@@ -33,6 +33,9 @@ struct ComicReaderView: View {
 
     @State private var detailRegion: TextRegion?
     @State private var showingSettings = false
+    @State private var showingPageOverview = false
+    @State private var showsNavigation = false
+    @State private var thumbnailCache: PageThumbnailCache
     @State private var errorMessage: String?
 
     @Environment(\.scenePhase) private var scenePhase
@@ -71,6 +74,7 @@ struct ComicReaderView: View {
         _translationService = State(
             initialValue: TranslationService(comicID: comic.id, targetLanguage: language)
         )
+        _thumbnailCache = State(initialValue: PageThumbnailCache(comicID: comic.id))
     }
 
     private var currentPageURL: URL? {
@@ -113,6 +117,7 @@ struct ComicReaderView: View {
                     service: translationService,
                     onRecognize: { requestedAnalysis = currentPageURL },
                     onTogglePageTranslation: togglePageTranslation,
+                    onShowPageOverview: { showingPageOverview = true },
                     onShowSettings: { showingSettings = true }
                 )
             }
@@ -210,6 +215,14 @@ struct ComicReaderView: View {
             SettingsView()
         }
 
+        .sheet(isPresented: $showingPageOverview) {
+            PageOverviewView(
+                pages: pages,
+                currentPage: $currentPage,
+                thumbnails: thumbnailCache
+            )
+        }
+
         .alert(
             "Texterkennung fehlgeschlagen",
             isPresented: Binding(
@@ -253,12 +266,27 @@ struct ComicReaderView: View {
             )
             // Nur neu auswerten, wenn sich Seite oder Darstellung wirklich ändern
             .equatable()
+            // Schnellnavigation schwebt über der Seite – der Comic behält
+            // Größe und Zoom
+            .overlay(alignment: .bottom) {
+                if showsNavigation, pages.count > 1 {
+                    ReaderNavigationControls(
+                        pages: pages,
+                        currentPage: $currentPage,
+                        thumbnails: thumbnailCache
+                    )
+                    .padding(.bottom, 8)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
 
-            Text("Seite \(currentPage + 1) von \(pages.count)")
-                .font(.caption)
-                .monospacedDigit()
-                .foregroundStyle(.white.opacity(0.8))
-                .padding(.vertical, 8)
+            // Antippbare Seitenzahl – klappt die Schnellnavigation auf
+            ReaderPageIndicator(
+                currentPage: currentPage,
+                pageCount: pages.count,
+                isExpanded: $showsNavigation
+            )
+            .padding(.bottom, 4)
         }
     }
 
@@ -461,6 +489,7 @@ private struct ReaderToolbarButtons: View {
     let service: TranslationService
     let onRecognize: () -> Void
     let onTogglePageTranslation: () -> Void
+    let onShowPageOverview: () -> Void
     let onShowSettings: () -> Void
 
     var body: some View {
@@ -488,6 +517,11 @@ private struct ReaderToolbarButtons: View {
             }
             .disabled(!hasPages)
         }
+
+        Button(action: onShowPageOverview) {
+            Label("Seitenübersicht", systemImage: "square.grid.3x3")
+        }
+        .disabled(!hasPages)
 
         Button(action: onShowSettings) {
             Label("Einstellungen", systemImage: "gearshape")

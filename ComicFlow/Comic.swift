@@ -12,21 +12,48 @@ import SwiftData
 /// im Ordner `ComicStorage.folderURL(for: id)`. Es werden bewusst keine
 /// absoluten Pfade gespeichert, da sich der Container-Pfad der App
 /// zwischen Installationen ändern kann.
+///
+/// Alle nach der ersten Version hinzugekommenen Felder sind optional bzw.
+/// haben Standardwerte – SwiftData übernimmt bestehende Bibliotheken dadurch
+/// automatisch (Lightweight Migration).
 @Model
 final class Comic {
 
-    /// Stabile ID – bestimmt auch den Speicherordner des Comics.
+    /// Stabile, interne ID – bestimmt auch den Speicherordner des Comics.
     @Attribute(.unique) var id: UUID
 
+    /// Anzeigename. Wird aus den Metadaten abgeleitet (siehe `apply(_:)`),
+    /// sonst aus dem Dateinamen.
     var title: String
+
+    /// Name der importierten Archivdatei – bleibt immer unverändert
     var originalFileName: String
     var fileSize: Int64
     var importDate: Date
     var pageCount: Int
 
-    /// Zuletzt gelesene Seite (0-basiert). Der Standardwert erlaubt
-    /// SwiftData die automatische Migration bestehender Bibliotheken.
+    /// Zuletzt gelesene Seite (0-basiert)
     var lastReadPage: Int = 0
+
+    /// Titel aus dem Dateinamen. `nil` bei Comics aus älteren Versionen –
+    /// dort ist `title` noch der Dateititel (wird beim ersten `apply` übernommen).
+    var fileTitle: String?
+
+    /// Vollständige Metadaten aus der `ComicInfo.xml`
+    var metadata: ComicMetadata?
+
+    // Aus den Metadaten abgeleitet – für schnelle Suche und Sortierung,
+    // ohne bei jedem Vergleich die Metadaten auszuwerten
+    var seriesName: String?
+    var issueNumber: String?
+    var issueSortRank: Int = 3
+    var issueSortValue: Double?
+    var issueSortSuffix: String?
+    var publicationYear: Int?
+    var publisher: String?
+
+    /// Normalisierter Suchtext über alle durchsuchbaren Felder
+    var searchText: String = ""
 
     init(
         id: UUID,
@@ -38,10 +65,12 @@ final class Comic {
     ) {
         self.id = id
         self.title = title
+        self.fileTitle = title
         self.originalFileName = originalFileName
         self.fileSize = fileSize
         self.importDate = importDate
         self.pageCount = pageCount
+        apply(nil)
     }
 
     convenience init(_ imported: ImportedComicData) {
@@ -52,6 +81,68 @@ final class Comic {
             fileSize: imported.fileSize,
             pageCount: imported.pageCount
         )
+        apply(imported.metadata)
+    }
+
+    /// Übernimmt Metadaten und berechnet alle abgeleiteten Felder.
+    /// Einzige Stelle dafür – genutzt von Import, Re-Import und Migration.
+    func apply(_ metadata: ComicMetadata?) {
+
+        if fileTitle == nil {
+            fileTitle = title
+        }
+
+        self.metadata = metadata
+
+        let issue = metadata?.number.map(IssueNumber.init)
+
+        seriesName = metadata?.series
+        issueNumber = issue?.display
+        issueSortRank = issue?.rank ?? 3
+        issueSortValue = issue?.value
+        issueSortSuffix = issue?.suffix
+        publicationYear = metadata?.year
+        publisher = metadata?.publisher
+
+        title = Self.displayTitle(metadata: metadata, issue: issue, fileTitle: fileTitle ?? title)
+
+        searchText = Self.normalizedSearchText([
+            title,
+            fileTitle,
+            seriesName,
+            issueNumber,
+            metadata?.writer,
+            metadata?.penciller,
+            publisher,
+            metadata?.genre,
+            metadata?.characters
+        ])
+    }
+
+    /// Priorität: ComicInfo `Title` → `Series #Number` → Dateiname
+    static func displayTitle(metadata: ComicMetadata?, issue: IssueNumber?, fileTitle: String) -> String {
+        if let title = metadata?.title {
+            return title
+        }
+
+        if let series = metadata?.series {
+            if let issue {
+                // „#“ nur bei regulären Nummern: „Saga #26“, aber „Saga Annual 1“
+                return issue.rank == 0 ? "\(series) #\(issue.display)" : "\(series) \(issue.display)"
+            }
+            return series
+        }
+
+        let trimmed = fileTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Ohne Titel" : fileTitle
+    }
+
+    /// Klein geschrieben, ohne Akzente/Umlaut-Punkte: „Ärger“ findet „arger“ und „ärger“
+    static func normalizedSearchText(_ parts: [String?]) -> String {
+        parts
+            .compactMap { $0 }
+            .joined(separator: " ")
+            .folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 }
 
@@ -66,20 +157,33 @@ extension Comic {
         ComicStorage.pageURLs(for: id)
     }
 
-    /// Buchstabe für die A–Z-Sprungleiste. Umlaute und Akzente werden
-    /// auf ihren Grundbuchstaben abgebildet, alles andere landet unter „#“.
-    var indexLetter: String {
-        let folded = title
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            .uppercased()
+    var issue: IssueNumber? {
+        metadata?.number.map(IssueNumber.init)
+    }
 
-        guard let first = folded.first,
-              AlphabetIndex.letters.contains(String(first)) else {
-            return AlphabetIndex.otherSymbol
+    /// Zusatzzeile für die Kachel: „Serie #Nr · Jahr“ – nur, was der Titel
+    /// nicht ohnehin schon zeigt
+    var subtitle: String? {
+        var parts: [String] = []
+
+        if let seriesName, !title.localizedCaseInsensitiveContains(seriesName) {
+            parts.append(issueNumber.map { "\(seriesName) #\($0)" } ?? seriesName)
+        } else if let issueNumber, !title.contains(issueNumber) {
+            parts.append("#\(issueNumber)")
         }
 
-        return String(first)
+        if let publicationYear {
+            parts.append(String(publicationYear))
+        }
+
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Buchstabe für die A–Z-Sprungleiste. Umlaute und Akzente werden
+    /// auf ihren Grundbuchstaben abgebildet (DIN 5007), alles andere –
+    /// Zahlen, Sonderzeichen, leere Titel – landet unter „#“.
+    var indexLetter: String {
+        AlphabetIndex.letter(for: title)
     }
 }
 
@@ -88,4 +192,18 @@ enum AlphabetIndex {
     static let otherSymbol = "#"
     static let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
     static let allEntries = letters + [otherSymbol]
+
+    static func letter(for text: String) -> String {
+        let folded = text
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .uppercased()
+
+        guard let first = folded.first,
+              letters.contains(String(first)) else {
+            return otherSymbol
+        }
+
+        return String(first)
+    }
 }

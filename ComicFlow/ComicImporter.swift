@@ -15,6 +15,7 @@ nonisolated struct ImportedComicData: Sendable {
     let originalFileName: String
     let fileSize: Int64
     let pageCount: Int
+    let metadata: ComicMetadata?
 }
 
 nonisolated enum ComicImportError: LocalizedError {
@@ -23,7 +24,7 @@ nonisolated enum ComicImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .alreadyImported:
-            "Dieser Comic befindet sich bereits in der Bibliothek."
+            "Dieser Comic befindet sich bereits in der Bibliothek. Das Archiv enthält keine (lesbaren) Metadaten zum Aktualisieren."
         }
     }
 }
@@ -51,6 +52,17 @@ nonisolated enum ComicStorage {
 
     static func coverURL(for id: UUID) -> URL {
         folderURL(for: id).appending(path: "cover.jpg")
+    }
+
+    static func thumbnailURL(for id: UUID, pageURL: URL) -> URL {
+        folderURL(for: id)
+            .appending(path: "thumbs", directoryHint: .isDirectory)
+            .appending(path: pageURL.deletingPathExtension().lastPathComponent)
+            .appendingPathExtension("jpg")
+    }
+
+    static func comicInfoURL(for id: UUID) -> URL {
+        folderURL(for: id).appending(path: "ComicInfo.xml")
     }
 
     static func pageURLs(for id: UUID) -> [URL] {
@@ -111,10 +123,15 @@ nonisolated enum ComicImporter {
                 withIntermediateDirectories: true
             )
 
-            let pages = try ComicArchiveManager.extractPages(
+            let contents = try ComicArchiveManager.extractPages(
                 from: temporaryCopy,
                 to: ComicStorage.pagesFolderURL(for: id)
             )
+            let pages = contents.pages
+
+            // Metadaten sind optional: Fehlende oder fehlerhafte ComicInfo.xml
+            // verhindert den Import nicht
+            let metadata = storeComicInfo(contents.comicInfoData, for: id)
 
             // Ein fehlendes Cover soll den Import nicht scheitern lassen –
             // die Bibliothek zeigt dann einen Platzhalter.
@@ -128,7 +145,8 @@ nonisolated enum ComicImporter {
                 title: title(for: sourceURL),
                 originalFileName: sourceURL.lastPathComponent,
                 fileSize: fileSize(of: sourceURL),
-                pageCount: pages.count
+                pageCount: pages.count,
+                metadata: metadata
             )
 
         } catch {
@@ -136,6 +154,34 @@ nonisolated enum ComicImporter {
             try? fileManager.removeItem(at: comicFolder)
             throw error
         }
+    }
+
+    /// Liest nur die Metadaten eines Archivs (ohne Seiten zu entpacken) und
+    /// legt die ComicInfo.xml im Ordner des bestehenden Comics ab.
+    /// Für den erneuten Import eines bereits vorhandenen Comics.
+    @concurrent
+    static func refreshMetadata(from sourceURL: URL, for id: UUID) async throws -> ComicMetadata? {
+
+        let fileManager = FileManager.default
+        let temporaryCopy = fileManager.temporaryDirectory
+            .appending(path: "\(UUID().uuidString).cbz")
+
+        defer { try? fileManager.removeItem(at: temporaryCopy) }
+
+        try fileManager.copyItem(at: sourceURL, to: temporaryCopy)
+        let data = try ComicArchiveManager.readComicInfo(from: temporaryCopy)
+        return storeComicInfo(data, for: id)
+    }
+
+    /// Wertet die ComicInfo.xml aus und sichert die Rohdatei im Comic-Ordner –
+    /// so können spätere Parser-Verbesserungen sie ohne Archiv neu einlesen.
+    private static func storeComicInfo(_ data: Data?, for id: UUID) -> ComicMetadata? {
+        guard let data, let metadata = ComicInfoParser.parse(data) else {
+            return nil
+        }
+
+        try? data.write(to: ComicStorage.comicInfoURL(for: id), options: .atomic)
+        return metadata
     }
 
     /// Dateiname ohne Archiv-Endungen – auch doppelte wie „Heft.cbz.cbz“.

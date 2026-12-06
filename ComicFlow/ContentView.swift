@@ -3,66 +3,95 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// Comic-Bibliothek: Raster mit Covern, Suche, A–Z-Sprungleiste und Import.
+/// Comic-Bibliothek: Raster mit Covern, Suche, Sortierung, Serien-Gruppierung,
+/// A–Z-Sprungleiste und Import.
 struct ContentView: View {
 
     // MARK: - App Zustand
 
     @Environment(\.modelContext) private var modelContext
 
-    @Query(sort: [SortDescriptor(\Comic.title, comparator: .localizedStandard)])
-    private var comics: [Comic]
+    @Query private var comics: [Comic]
 
     @State private var searchText = ""
     @State private var showingImporter = false
     @State private var isImporting = false
     @State private var alertMessage: String?
     @State private var comicToDelete: Comic?
+    @State private var comicForDetails: Comic?
     @State private var showingSettings = false
+    @State private var navigationPath: [Comic] = []
+
+    /// Comics, deren Metadaten beim letzten Import aktualisiert wurden
+    @State private var updatedComics: [String] = []
+
+    /// Zwischengespeicherte Abschnitte. Bei tausenden Comics kostet die
+    /// Berechnung spürbar Zeit – sie darf nicht bei jeder Neuauswertung
+    /// (z. B. beim Scrollen) laufen, sondern nur, wenn sich Eingaben ändern.
+    @State private var sections: [LibrarySection] = []
+    @State private var sectionsReady = false
+
+    /// Wird erhöht, wenn sich Inhalte ändern, die die Sortierung beeinflussen
+    /// (z. B. aktualisierte Metadaten), ohne dass sich die Comic-Liste ändert
+    @State private var libraryVersion = 0
+
+    private struct SectionsInput: Equatable {
+        let ids: [UUID]
+        let sort: LibrarySortOrder
+        let grouped: Bool
+        let search: String
+        let version: Int
+    }
+
+    private var sectionsInput: SectionsInput {
+        SectionsInput(
+            ids: comics.map(\.id),
+            sort: sortOrder,
+            grouped: groupedBySeries,
+            search: searchText,
+            version: libraryVersion
+        )
+    }
+
+    /// Oberster sichtbarer Abschnitt – für die Hervorhebung in der Sprungleiste
+    /// und als Sprungziel
+    @State private var visibleSectionID: String?
+
+    /// Buchstabe, über den gerade gewischt wird (große Anzeige in der Mitte)
+    @State private var scrubbingLetter: String?
+
+    @AppStorage(AppSettings.Key.librarySortOrder)
+    private var sortOrder = LibrarySortOrder.title
+
+    @AppStorage(AppSettings.Key.libraryGroupedBySeries)
+    private var groupedBySeries = false
 
     private let columns = [
         GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20, alignment: .top)
     ]
 
-    private var filteredComics: [Comic] {
-        guard !searchText.isEmpty else {
-            return comics
-        }
-
-        return comics.filter {
-            $0.title.localizedStandardContains(searchText)
-        }
-    }
-
-    /// Comics nach Anfangsbuchstaben gruppiert, „#“ am Ende.
-    private var sections: [(letter: String, comics: [Comic])] {
-        let grouped = Dictionary(grouping: filteredComics, by: \.indexLetter)
-
-        return AlphabetIndex.allEntries.compactMap { letter in
-            grouped[letter].map { (letter, $0) }
-        }
-    }
-
     // MARK: - Benutzeroberfläche
 
     var body: some View {
 
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
 
             Group {
                 if comics.isEmpty {
                     emptyLibraryView
-                } else if filteredComics.isEmpty {
-                    ContentUnavailableView.search(text: searchText)
+                } else if sections.isEmpty {
+                    if sectionsReady {
+                        ContentUnavailableView.search(text: searchText)
+                    }
                 } else {
-                    libraryGrid
+                    libraryGrid(sections)
                 }
             }
             .navigationTitle("Meine Comics")
             .navigationDestination(for: Comic.self) { comic in
                 ComicReaderView(comic: comic)
             }
-            .searchable(text: $searchText, prompt: "Comics durchsuchen")
+            .searchable(text: $searchText, prompt: "Titel, Serie, Autor, Verlag, Charakter …")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -70,6 +99,10 @@ struct ContentView: View {
                     } label: {
                         Label("Einstellungen", systemImage: "gearshape")
                     }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    sortMenu
                 }
 
                 ToolbarItem(placement: .primaryAction) {
@@ -86,8 +119,36 @@ struct ContentView: View {
             }
         }
 
+        .onChange(of: sectionsInput, initial: true) {
+            sections = LibrarySections.make(
+                comics: comics,
+                sort: sortOrder,
+                groupedBySeries: groupedBySeries,
+                search: searchText
+            )
+            sectionsReady = true
+        }
+
+        // Comics aus älteren Versionen einmalig um Such- und Sortierfelder ergänzen
+        .task {
+            var migrated = false
+            for comic in comics where comic.searchText.isEmpty {
+                comic.apply(comic.metadata)
+                migrated = true
+            }
+            if migrated {
+                libraryVersion += 1
+            }
+        }
+
         .sheet(isPresented: $showingSettings) {
             SettingsView()
+        }
+
+        .sheet(item: $comicForDetails) { comic in
+            ComicDetailView(comic: comic) {
+                navigationPath.append(comic)
+            }
         }
 
         // MARK: - Dateiauswahl
@@ -138,6 +199,24 @@ struct ContentView: View {
         }
     }
 
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sortieren nach", selection: $sortOrder) {
+                ForEach(LibrarySortOrder.allCases) { order in
+                    Text(order.label).tag(order)
+                }
+            }
+
+            Divider()
+
+            Toggle(isOn: $groupedBySeries) {
+                Label("Nach Serien gruppieren", systemImage: "rectangle.stack")
+            }
+        } label: {
+            Label("Sortieren", systemImage: "arrow.up.arrow.down")
+        }
+    }
+
     private var emptyLibraryView: some View {
         ContentUnavailableView {
             Label("Noch keine Comics", systemImage: "books.vertical")
@@ -152,60 +231,96 @@ struct ContentView: View {
         }
     }
 
-    private var libraryGrid: some View {
+    private func libraryGrid(_ sections: [LibrarySection]) -> some View {
 
-        ScrollViewReader { proxy in
+        let anchors = LibrarySections.indexAnchors(for: sections)
+        let showsIndex = anchors.count > 1
+        // Vor dem ersten Scrollen gilt der erste Abschnitt als sichtbar
+        let currentLetter = (sections.first { $0.id == visibleSectionID } ?? sections.first)?.indexLetter
 
-            ScrollView {
+        return ScrollView {
 
-                LazyVStack(alignment: .leading, spacing: 28) {
+            LazyVStack(alignment: .leading, spacing: 28) {
 
-                    ForEach(sections, id: \.letter) { section in
+                ForEach(sections) { section in
 
-                        VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
 
-                            Text(section.letter)
-                                .font(.title2.bold())
+                        sectionHeader(section)
 
-                            LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
+                        LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
 
-                                ForEach(section.comics) { comic in
+                            ForEach(section.comics) { comic in
 
-                                    NavigationLink(value: comic) {
-                                        ComicGridItem(comic: comic)
+                                NavigationLink(value: comic) {
+                                    ComicGridItem(comic: comic)
+                                }
+                                .buttonStyle(.plain)
+                                .contextMenu {
+                                    Button("Informationen", systemImage: "info.circle") {
+                                        comicForDetails = comic
                                     }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button(
-                                            "Löschen",
-                                            systemImage: "trash",
-                                            role: .destructive
-                                        ) {
-                                            comicToDelete = comic
-                                        }
+
+                                    Button(
+                                        "Löschen",
+                                        systemImage: "trash",
+                                        role: .destructive
+                                    ) {
+                                        comicToDelete = comic
                                     }
                                 }
                             }
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .id(section.letter)
                     }
-                }
-                .padding(.horizontal)
-                // Platz für die Sprungleiste lassen
-                .padding(.trailing, 28)
-                .padding(.bottom)
-            }
-            .overlay(alignment: .trailing) {
-                if sections.count > 1 {
-                    AlphabetIndexView(
-                        availableLetters: Set(sections.map(\.letter))
-                    ) { letter in
-                        proxy.scrollTo(letter, anchor: .top)
-                    }
-                    .padding(.trailing, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .id(section.id)
                 }
             }
+            .scrollTargetLayout()
+            .padding(.horizontal)
+            // Platz für die Sprungleiste lassen
+            .padding(.trailing, showsIndex ? 44 : 0)
+            .padding(.bottom)
+        }
+        .scrollPosition(id: $visibleSectionID, anchor: .top)
+        .overlay(alignment: .trailing) {
+            if showsIndex {
+                AlphabetIndexView(
+                    availableLetters: Set(anchors.keys),
+                    currentLetter: currentLetter,
+                    scrubbingLetter: $scrubbingLetter
+                ) { letter in
+                    // Ohne Animation – Springen soll sofort passieren
+                    if let target = anchors[letter] {
+                        visibleSectionID = target
+                    }
+                }
+            }
+        }
+        .overlay {
+            if let scrubbingLetter {
+                Text(scrubbingLetter)
+                    .font(.system(size: 72, weight: .bold, design: .rounded))
+                    .frame(width: 120, height: 120)
+                    .background(.regularMaterial, in: .rect(cornerRadius: 24))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionHeader(_ section: LibrarySection) -> some View {
+        if groupedBySeries {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(section.title)
+                    .font(.title2.bold())
+                Text(section.comics.count == 1 ? "1 Ausgabe" : "\(section.comics.count) Ausgaben")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            Text(section.title)
+                .font(.title2.bold())
         }
     }
 
@@ -218,6 +333,7 @@ struct ContentView: View {
             defer { isImporting = false }
 
             var failures: [String] = []
+            updatedComics = []
 
             for url in urls {
                 do {
@@ -229,12 +345,16 @@ struct ContentView: View {
                 }
             }
 
-            if !failures.isEmpty {
-                alertMessage = """
-                Import fehlgeschlagen:
+            var messages: [String] = []
 
-                \(failures.joined(separator: "\n\n"))
-                """
+            if !updatedComics.isEmpty {
+                messages.append("Metadaten aktualisiert:\n\(updatedComics.joined(separator: "\n"))")
+            }
+            if !failures.isEmpty {
+                messages.append("Import fehlgeschlagen:\n\n\(failures.joined(separator: "\n\n"))")
+            }
+            if !messages.isEmpty {
+                alertMessage = messages.joined(separator: "\n\n")
             }
         }
     }
@@ -253,9 +373,17 @@ struct ContentView: View {
         let fileName = url.lastPathComponent
         let fileSize = ComicImporter.fileSize(of: url)
 
-        if comics.contains(where: {
+        // Bereits vorhanden: nur Metadaten aktualisieren – kein zweiter Eintrag
+        if let existing = comics.first(where: {
             $0.originalFileName == fileName && $0.fileSize == fileSize
         }) {
+            if let metadata = try await ComicImporter.refreshMetadata(from: url, for: existing.id) {
+                existing.apply(metadata)
+                try modelContext.save()
+                libraryVersion += 1
+                updatedComics.append(existing.title)
+                return
+            }
             throw ComicImportError.alreadyImported
         }
 
@@ -301,7 +429,7 @@ struct ContentView: View {
 
     let titles = [
         "Asterix 1", "Asterix 2", "Batman: Year One", "Calvin & Hobbes",
-        "Ärger im Paradies", "Saga Vol. 1", "Spider-Man", "Watchmen", "1602"
+        "Ärger im Paradies", "Spider-Man", "Watchmen", "1602"
     ]
 
     for (index, title) in titles.enumerated() {
@@ -315,6 +443,25 @@ struct ContentView: View {
 
         // Einige Comics als angelesen markieren
         comic.lastReadPage = index.isMultiple(of: 2) ? index * 5 : 0
+        container.mainContext.insert(comic)
+    }
+
+    // Comics mit Metadaten aus einer ComicInfo.xml
+    for number in ["1", "2", "10", "26"] {
+        var metadata = ComicMetadata()
+        metadata.series = "Saga"
+        metadata.number = number
+        metadata.year = 2012 + (Int(number) ?? 0) / 10
+        metadata.publisher = "Image Comics"
+
+        let comic = Comic(
+            id: UUID(),
+            title: "saga_\(number)",
+            originalFileName: "saga_\(number).cbz",
+            fileSize: 0,
+            pageCount: 32
+        )
+        comic.apply(metadata)
         container.mainContext.insert(comic)
     }
 

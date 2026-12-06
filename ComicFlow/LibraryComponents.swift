@@ -65,6 +65,14 @@ struct ComicGridItem: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
 
+            // „Serie #Nr · Jahr“ – nur, was der Titel nicht schon zeigt
+            if let subtitle = comic.subtitle {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
             if comic.lastReadPage > 0 {
 
                 ProgressView(
@@ -91,82 +99,125 @@ struct ComicGridItem: View {
 
 // MARK: - A–Z-Sprungleiste
 
-/// Vertikale Buchstabenleiste wie in der Kontakte-App.
-/// Antippen oder Darüberwischen springt zum passenden Abschnitt.
+/// Vertikale Buchstabenleiste am rechten Rand.
+///
+/// Gegenüber der ersten Version für die Fingerbedienung ausgelegt:
+/// - 44 pt breite, durchgehende Wischfläche (Apple-Empfehlung für Touch-Ziele)
+/// - nutzt die verfügbare Höhe – Buchstaben werden so groß wie möglich
+/// - der Buchstabe des sichtbaren Abschnitts ist hervorgehoben
+/// - während des Wischens erscheint der Buchstabe groß in der Mitte
+///   (über `scrubbingLetter`, angezeigt von der Bibliothek)
+/// Nicht belegte Buchstaben sind abgeblendet; Wischen darüber springt zum
+/// nächsten belegten Abschnitt.
 struct AlphabetIndexView: View {
 
     /// Buchstaben, zu denen es tatsächlich Comics gibt
     let availableLetters: Set<String>
+
+    /// Buchstabe des gerade sichtbaren Abschnitts
+    let currentLetter: String?
+
+    /// Buchstabe unter dem Finger (nil, wenn nicht gewischt wird)
+    @Binding var scrubbingLetter: String?
+
     let onSelect: (String) -> Void
 
-    @State private var selectedLetter: String?
+    private let entries = AlphabetIndex.allEntries
+    private let verticalPadding: CGFloat = 8
 
-    private let rowHeight: CGFloat = 16
-    private let rowSpacing: CGFloat = 2
-    private let verticalPadding: CGFloat = 6
+    /// Zeilenhöhe aus der verfügbaren Höhe – im Hochformat groß,
+    /// im Querformat so, dass alle 27 Einträge sicher passen
+    private func rowHeight(for availableHeight: CGFloat) -> CGFloat {
+        let usable = availableHeight - 2 * verticalPadding - 24
+        return min(32, max(12, usable / CGFloat(entries.count)))
+    }
 
     var body: some View {
-        VStack(spacing: rowSpacing) {
-            ForEach(AlphabetIndex.allEntries, id: \.self) { letter in
-                Text(letter)
-                    .font(.caption2.bold())
-                    .foregroundStyle(
-                        availableLetters.contains(letter)
-                            ? AnyShapeStyle(.tint)
-                            : AnyShapeStyle(.tertiary)
-                    )
-                    .frame(width: 22, height: rowHeight)
-            }
+        GeometryReader { geometry in
+            let rowHeight = rowHeight(for: geometry.size.height)
+
+            column(rowHeight: rowHeight)
+                .frame(width: geometry.size.width, height: geometry.size.height)
         }
-        .padding(.vertical, verticalPadding)
-        .background(.ultraThinMaterial, in: .capsule)
-        .contentShape(.rect)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    select(atY: value.location.y)
-                }
-                .onEnded { _ in
-                    selectedLetter = nil
-                }
-        )
-        .sensoryFeedback(.selection, trigger: selectedLetter)
+        // 44 pt breite Wischfläche (Apple-Empfehlung für Touch-Ziele)
+        .frame(width: 44)
+        .sensoryFeedback(.selection, trigger: scrubbingLetter)
         .accessibilityElement()
         .accessibilityLabel("Alphabetischer Index")
+        .accessibilityValue(currentLetter ?? "")
         .accessibilityAdjustableAction { direction in
             adjustSelection(direction)
         }
     }
 
-    private func select(atY y: CGFloat) {
-        let entries = AlphabetIndex.allEntries
-        let rawIndex = Int((y - verticalPadding) / (rowHeight + rowSpacing))
+    private func column(rowHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            ForEach(entries, id: \.self) { letter in
+                Text(letter)
+                    .font(.system(size: min(17, max(10, rowHeight * 0.62)), weight: .bold, design: .rounded))
+                    .foregroundStyle(style(for: letter))
+                    .frame(width: 28, height: rowHeight)
+                    .background {
+                        if letter == highlightedLetter {
+                            Circle()
+                                .fill(Color.accentColor.opacity(0.18))
+                                .frame(width: min(26, rowHeight + 4), height: min(26, rowHeight + 4))
+                        }
+                    }
+            }
+        }
+        .padding(.vertical, verticalPadding)
+        .background(.ultraThinMaterial, in: .capsule)
+        .frame(width: 44)
+        .contentShape(.rect)
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    select(atY: value.location.y, rowHeight: rowHeight)
+                }
+                .onEnded { _ in
+                    scrubbingLetter = nil
+                }
+        )
+    }
+
+    private var highlightedLetter: String? {
+        scrubbingLetter ?? currentLetter
+    }
+
+    private func style(for letter: String) -> AnyShapeStyle {
+        if letter == highlightedLetter {
+            return AnyShapeStyle(Color.accentColor)
+        }
+        return availableLetters.contains(letter) ? AnyShapeStyle(.primary) : AnyShapeStyle(.quaternary)
+    }
+
+    private func select(atY y: CGFloat, rowHeight: CGFloat) {
+        let rawIndex = Int((y - verticalPadding) / rowHeight)
         let index = min(max(rawIndex, 0), entries.count - 1)
 
         guard let target = nearestAvailableLetter(from: index),
-              target != selectedLetter else {
+              target != scrubbingLetter else {
             return
         }
 
-        selectedLetter = target
+        scrubbingLetter = target
         onSelect(target)
     }
 
     /// Ist der berührte Buchstabe leer, wird zum nächsten
     /// vorhandenen Abschnitt danach (bzw. davor) gesprungen.
     private func nearestAvailableLetter(from index: Int) -> String? {
-        let entries = AlphabetIndex.allEntries
-
-        return entries[index...].first(where: availableLetters.contains)
+        entries[index...].first(where: availableLetters.contains)
             ?? entries[..<index].last(where: availableLetters.contains)
     }
 
     private func adjustSelection(_ direction: AccessibilityAdjustmentDirection) {
-        let available = AlphabetIndex.allEntries.filter(availableLetters.contains)
+        let available = entries.filter(availableLetters.contains)
 
         guard !available.isEmpty else { return }
 
-        let currentIndex = selectedLetter.flatMap(available.firstIndex(of:)) ?? -1
+        let currentIndex = currentLetter.flatMap(available.firstIndex(of:)) ?? -1
         let newIndex: Int
 
         switch direction {
@@ -178,7 +229,6 @@ struct AlphabetIndexView: View {
             return
         }
 
-        selectedLetter = available[newIndex]
         onSelect(available[newIndex])
     }
 }
