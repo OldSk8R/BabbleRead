@@ -55,6 +55,18 @@ final class Comic {
     /// Normalisierter Suchtext über alle durchsuchbaren Felder
     var searchText: String = ""
 
+    // Herkunft und Duplikaterkennung
+
+    /// Kennung des Katalogeintrags bei Online-Bibliotheken (OPDS `id`)
+    var sourceIdentifier: String?
+
+    /// Server, von dem der Comic geladen wurde
+    var sourceServerID: UUID?
+
+    /// SHA-256 der importierten Archivdatei (Hex) – erkennt identische Dateien
+    /// unabhängig vom Dateinamen. Bei Comics aus älteren Versionen `nil`.
+    var contentHash: String?
+
     init(
         id: UUID,
         title: String,

@@ -35,6 +35,16 @@ struct SettingsView: View {
             Form {
 
                 Section {
+                    NavigationLink {
+                        OPDSServerListView()
+                    } label: {
+                        Label("Online-Bibliotheken", systemImage: "network")
+                    }
+                } footer: {
+                    Text("OPDS-Server (z. B. Calibre-Web, Komga, Kavita), aus denen Comics geladen werden können.")
+                }
+
+                Section {
                     Toggle("Übersetzungsfunktion", isOn: $translationEnabled)
                 } footer: {
                     Text("Ausgeschaltet verhält sich ComicFlow wie ein reiner Comic-Reader – ohne Texterkennung und Markierungen.")

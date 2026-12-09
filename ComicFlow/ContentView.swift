@@ -20,6 +20,9 @@ struct ContentView: View {
     @State private var comicToDelete: Comic?
     @State private var comicForDetails: Comic?
     @State private var showingSettings = false
+    @State private var showingOnlineLibrary = false
+
+    @Environment(OPDSDownloadManager.self) private var downloadManager
     @State private var navigationPath: [Comic] = []
 
     /// Comics, deren Metadaten beim letzten Import aktualisiert wurden
@@ -102,6 +105,14 @@ struct ContentView: View {
                 }
 
                 ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showingOnlineLibrary = true
+                    } label: {
+                        Label("Online-Bibliothek", systemImage: "network")
+                    }
+                }
+
+                ToolbarItem(placement: .primaryAction) {
                     sortMenu
                 }
 
@@ -143,6 +154,10 @@ struct ContentView: View {
 
         .sheet(isPresented: $showingSettings) {
             SettingsView()
+        }
+
+        .fullScreenCover(isPresented: $showingOnlineLibrary) {
+            OnlineLibraryView(downloads: downloadManager)
         }
 
         .sheet(item: $comicForDetails) { comic in
@@ -369,34 +384,22 @@ struct ContentView: View {
             }
         }
 
-        // Dieselbe Datei nicht doppelt importieren
-        let fileName = url.lastPathComponent
-        let fileSize = ComicImporter.fileSize(of: url)
+        // Gemeinsamer Importweg (auch für die Online-Bibliothek):
+        // Duplikate werden erkannt, bekannte Comics nur um Metadaten ergänzt
+        let result = try await LibraryImporter.importFile(
+            at: url,
+            originalFileName: url.lastPathComponent,
+            context: modelContext
+        )
 
-        // Bereits vorhanden: nur Metadaten aktualisieren – kein zweiter Eintrag
-        if let existing = comics.first(where: {
-            $0.originalFileName == fileName && $0.fileSize == fileSize
-        }) {
-            if let metadata = try await ComicImporter.refreshMetadata(from: url, for: existing.id) {
-                existing.apply(metadata)
-                try modelContext.save()
-                libraryVersion += 1
-                updatedComics.append(existing.title)
-                return
-            }
+        switch result {
+        case .imported:
+            break
+        case .metadataUpdated(let comic):
+            libraryVersion += 1
+            updatedComics.append(comic.title)
+        case .duplicate:
             throw ComicImportError.alreadyImported
-        }
-
-        // Kopieren, Entpacken und Cover laufen im Hintergrund
-        let imported = try await ComicImporter.importArchive(at: url)
-
-        modelContext.insert(Comic(imported))
-
-        do {
-            try modelContext.save()
-        } catch {
-            try? ComicStorage.removeFiles(for: imported.id)
-            throw error
         }
     }
 
@@ -417,13 +420,19 @@ struct ContentView: View {
 }
 
 #Preview("Leere Bibliothek") {
+    let container = try! ModelContainer(
+        for: Comic.self, OPDSServer.self,
+        configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+    )
+
     ContentView()
-        .modelContainer(for: Comic.self, inMemory: true)
+        .modelContainer(container)
+        .environment(OPDSDownloadManager(container: container))
 }
 
 #Preview("Mit Beispielen") {
     let container = try! ModelContainer(
-        for: Comic.self,
+        for: Comic.self, OPDSServer.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true)
     )
 
@@ -467,4 +476,5 @@ struct ContentView: View {
 
     return ContentView()
         .modelContainer(container)
+        .environment(OPDSDownloadManager(container: container))
 }

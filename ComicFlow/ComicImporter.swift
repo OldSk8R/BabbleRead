@@ -4,6 +4,7 @@
 //
 
 import Foundation
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -102,7 +103,14 @@ nonisolated enum ComicImporter {
     /// Der Aufrufer muss den Security-Scoped-Zugriff auf `sourceURL`
     /// für die Dauer des Aufrufs offen halten.
     @concurrent
-    static func importArchive(at sourceURL: URL) async throws -> ImportedComicData {
+    /// - Parameter originalFileName: Name der Archivdatei, falls er vom Dateinamen
+    ///   der Quelle abweicht (z. B. bei Downloads mit temporärem Namen)
+    static func importArchive(
+        at sourceURL: URL,
+        originalFileName: String? = nil
+    ) async throws -> ImportedComicData {
+
+        let fileName = originalFileName ?? sourceURL.lastPathComponent
 
         let fileManager = FileManager.default
         let id = UUID()
@@ -142,8 +150,8 @@ nonisolated enum ComicImporter {
 
             return ImportedComicData(
                 id: id,
-                title: title(for: sourceURL),
-                originalFileName: sourceURL.lastPathComponent,
+                title: title(for: URL(fileURLWithPath: fileName)),
+                originalFileName: fileName,
                 fileSize: fileSize(of: sourceURL),
                 pageCount: pages.count,
                 metadata: metadata
@@ -182,6 +190,20 @@ nonisolated enum ComicImporter {
 
         try? data.write(to: ComicStorage.comicInfoURL(for: id), options: .atomic)
         return metadata
+    }
+
+    /// SHA-256 einer Datei (Hex), blockweise gelesen – auch große Archive
+    /// belegen dabei kaum Speicher.
+    @concurrent
+    static func contentHash(of url: URL) async throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+
+        var hasher = SHA256()
+        while let chunk = try handle.read(upToCount: 1_048_576), !chunk.isEmpty {
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     /// Dateiname ohne Archiv-Endungen – auch doppelte wie „Heft.cbz.cbz“.
