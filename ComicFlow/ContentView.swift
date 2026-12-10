@@ -3,7 +3,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// Comic-Bibliothek: Raster mit Covern, Suche, Sortierung, Serien-Gruppierung,
+/// Comic-Bibliothek: Raster mit Covern, Suche, Gruppierung,
 /// A–Z-Sprungleiste und Import.
 struct ContentView: View {
 
@@ -40,19 +40,29 @@ struct ContentView: View {
 
     private struct SectionsInput: Equatable {
         let ids: [UUID]
-        let sort: LibrarySortOrder
-        let grouped: Bool
+        let grouping: LibraryGrouping
         let search: String
         let version: Int
+        let progress: [ReadingProgress]
+    }
+
+    /// Lesefortschritt eines Comics – bestimmt Gruppe und Reihenfolge beim Lesestatus
+    private struct ReadingProgress: Equatable {
+        let page: Int
+        let date: Date?
     }
 
     private var sectionsInput: SectionsInput {
         SectionsInput(
             ids: comics.map(\.id),
-            sort: sortOrder,
-            grouped: groupedBySeries,
+            grouping: grouping,
             search: searchText,
-            version: libraryVersion
+            version: libraryVersion,
+            // Nur beim Lesestatus relevant – sonst würde jeder Seitenwechsel
+            // im Reader die Abschnitte der anderen Gruppierungen neu berechnen
+            progress: grouping == .readingStatus
+                ? comics.map { ReadingProgress(page: $0.lastReadPage, date: $0.lastReadDate) }
+                : []
         )
     }
 
@@ -63,14 +73,11 @@ struct ContentView: View {
     /// Buchstabe, über den gerade gewischt wird (große Anzeige in der Mitte)
     @State private var scrubbingLetter: String?
 
-    @AppStorage(AppSettings.Key.librarySortOrder)
-    private var sortOrder = LibrarySortOrder.title
-
-    @AppStorage(AppSettings.Key.libraryGroupedBySeries)
-    private var groupedBySeries = false
+    @AppStorage(AppSettings.Key.libraryGrouping)
+    private var grouping = LibraryGrouping.series
 
     private let columns = [
-        GridItem(.adaptive(minimum: 150, maximum: 200), spacing: 20, alignment: .top)
+        GridItem(.adaptive(minimum: 125, maximum: 200), spacing: 20, alignment: .top)
     ]
 
     // MARK: - Benutzeroberfläche
@@ -113,7 +120,7 @@ struct ContentView: View {
                 }
 
                 ToolbarItem(placement: .primaryAction) {
-                    sortMenu
+                    groupingMenu
                 }
 
                 ToolbarItem(placement: .primaryAction) {
@@ -133,8 +140,7 @@ struct ContentView: View {
         .onChange(of: sectionsInput, initial: true) {
             sections = LibrarySections.make(
                 comics: comics,
-                sort: sortOrder,
-                groupedBySeries: groupedBySeries,
+                grouping: grouping,
                 search: searchText
             )
             sectionsReady = true
@@ -214,21 +220,15 @@ struct ContentView: View {
         }
     }
 
-    private var sortMenu: some View {
+    private var groupingMenu: some View {
         Menu {
-            Picker("Sortieren nach", selection: $sortOrder) {
-                ForEach(LibrarySortOrder.allCases) { order in
-                    Text(order.label).tag(order)
+            Picker("Gruppieren nach", selection: $grouping) {
+                ForEach(LibraryGrouping.allCases) { option in
+                    Label(option.label, systemImage: option.systemImage).tag(option)
                 }
             }
-
-            Divider()
-
-            Toggle(isOn: $groupedBySeries) {
-                Label("Nach Serien gruppieren", systemImage: "rectangle.stack")
-            }
         } label: {
-            Label("Sortieren", systemImage: "arrow.up.arrow.down")
+            Label("Gruppieren", systemImage: "rectangle.3.group")
         }
     }
 
@@ -303,7 +303,9 @@ struct ContentView: View {
                 AlphabetIndexView(
                     availableLetters: Set(anchors.keys),
                     currentLetter: currentLetter,
-                    scrubbingLetter: $scrubbingLetter
+                    scrubbingLetter: $scrubbingLetter,
+                    entries: LibrarySections.indexEntries(for: sections, grouping: grouping),
+                    accessibilityTitle: grouping == .year ? "Jahrzehnte" : "Alphabetischer Index"
                 ) { letter in
                     // Ohne Animation – Springen soll sofort passieren
                     if let target = anchors[letter] {
@@ -316,6 +318,10 @@ struct ContentView: View {
             if let scrubbingLetter {
                 Text(scrubbingLetter)
                     .font(.system(size: 72, weight: .bold, design: .rounded))
+                    // Jahrzehnte („1990“) sind breiter als ein Buchstabe
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
+                    .padding(.horizontal, 12)
                     .frame(width: 120, height: 120)
                     .background(.regularMaterial, in: .rect(cornerRadius: 24))
                     .allowsHitTesting(false)
@@ -323,19 +329,28 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
     private func sectionHeader(_ section: LibrarySection) -> some View {
-        if groupedBySeries {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(section.title)
-                    .font(.title2.bold())
-                Text(section.comics.count == 1 ? "1 Ausgabe" : "\(section.comics.count) Ausgaben")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if let systemImage = section.systemImage {
+                Image(systemName: systemImage)
+                    .font(.title2)
+                    .foregroundStyle(.tint)
             }
-        } else {
             Text(section.title)
                 .font(.title2.bold())
+            Text(countLabel(section.comics.count))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Bei Serien zählen Ausgaben, sonst Comics
+    private func countLabel(_ count: Int) -> String {
+        if grouping == .series {
+            count == 1 ? "1 Ausgabe" : "\(count) Ausgaben"
+        } else {
+            count == 1 ? "1 Comic" : "\(count) Comics"
         }
     }
 
@@ -450,8 +465,14 @@ struct ContentView: View {
             pageCount: 48
         )
 
-        // Einige Comics als angelesen markieren
+        // Einige Comics als angelesen bzw. ganz gelesen markieren
         comic.lastReadPage = index.isMultiple(of: 2) ? index * 5 : 0
+        if index == 7 {
+            comic.lastReadPage = 47
+        }
+        if comic.lastReadPage > 0 {
+            comic.lastReadDate = .now.addingTimeInterval(TimeInterval(-index * 3600))
+        }
         container.mainContext.insert(comic)
     }
 

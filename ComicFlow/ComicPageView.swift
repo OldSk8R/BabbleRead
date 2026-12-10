@@ -24,6 +24,10 @@ struct ComicPageView: View {
     /// Region + Seitenverhältnis (für die Platzierung der Übersetzung)
     let onTapRegion: (TextRegion, CGFloat) -> Void
     let onShowDetails: (TextRegion) -> Void
+    /// Tap auf eine freie Stelle der Seite (keine Sprechblase)
+    let onTapBackground: () -> Void
+    /// Wechsel zwischen eingepasst und gezoomt – nur für die aktive Seite
+    let onZoomedChange: (Bool) -> Void
 
     private var analysis: PageAnalysis? {
         showsTranslationLayer ? store.analyses[url] : nil
@@ -39,7 +43,14 @@ struct ComicPageView: View {
                 ZoomableView(
                     contentSize: image.size,
                     isActive: isActive,
-                    zoomState: zoomState
+                    zoomState: zoomState,
+                    onSingleTap: handleTap,
+                    onZoomedChange: { zoomed in
+                        // Zurücksetzen inaktiver Seiten betrifft den Reader nicht
+                        if isActive {
+                            onZoomedChange(zoomed)
+                        }
+                    }
                 ) {
                     Image(uiImage: image)
                         .resizable()
@@ -87,5 +98,20 @@ struct ComicPageView: View {
             loadFailed = loaded == nil
             PerformanceLog.signposter.emitEvent("PageDisplayed", "\(url.lastPathComponent)")
         }
+    }
+
+    /// Taps auf Sprechblasen behandelt die Übersetzungsebene selbst –
+    /// sie dürfen die Bedienleisten nicht zusätzlich umschalten.
+    private func handleTap(at point: CGPoint, pageSize: CGSize) {
+        if let analysis,
+           TranslationOverlay.hitsRegion(
+               at: point,
+               in: analysis,
+               pageSize: pageSize,
+               zoomScale: zoomState.scale
+           ) {
+            return
+        }
+        onTapBackground()
     }
 }

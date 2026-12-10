@@ -5,108 +5,95 @@
 
 import Foundation
 
-/// Sortierungen der Bibliothek
-enum LibrarySortOrder: String, CaseIterable, Identifiable {
-    case title
+/// Gruppierungen der Bibliothek. Die Reihenfolge innerhalb der Gruppen ist
+/// fest vorgegeben – Ausgaben stehen immer aufsteigend.
+enum LibraryGrouping: String, CaseIterable, Identifiable {
     case series
-    case issueAscending
-    case issueDescending
-    case year
     case publisher
-    case recentlyAdded
+    case year
+    case readingStatus
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .title: "Titel"
         case .series: "Serie"
-        case .issueAscending: "Ausgabe aufsteigend"
-        case .issueDescending: "Ausgabe absteigend"
-        case .year: "Erscheinungsjahr"
         case .publisher: "Verlag"
-        case .recentlyAdded: "Zuletzt hinzugefügt"
+        case .year: "Erscheinungsjahr"
+        case .readingStatus: "Lesestatus"
         }
     }
 
-    /// Bei diesen Sortierungen sind die Abschnitte Buchstaben – die
-    /// alphabetische Sprungleiste ist dann sinnvoll
-    var usesLetterSections: Bool {
+    var systemImage: String {
         switch self {
-        case .title, .series, .issueAscending, .issueDescending: true
-        case .year, .publisher, .recentlyAdded: false
+        case .series: "books.vertical"
+        case .publisher: "building.2"
+        case .year: "calendar"
+        case .readingStatus: "bookmark"
         }
     }
 }
 
-/// Ein Abschnitt der Bibliothek (Buchstabe, Serie, Jahr …)
+/// Ein Abschnitt der Bibliothek (Serie, Verlag, Jahr, Lesestatus)
 struct LibrarySection: Identifiable {
     let id: String
     let title: String
-    /// Buchstabe für die Sprungleiste (nur bei alphabetischen Abschnitten)
+    /// Eintrag der Sprungleiste: Buchstabe (Serie, Verlag) bzw. Jahrzehnt (Jahr)
     let indexLetter: String?
+    /// Symbol im Abschnittskopf (nur beim Lesestatus)
+    var systemImage: String? = nil
     let comics: [Comic]
 }
 
-/// Bildet die Abschnitte der Bibliothek aus Suche, Sortierung und Gruppierung.
+/// Bildet die Abschnitte der Bibliothek aus Suche und Gruppierung.
 ///
 /// Rein funktional und unabhängig von der Darstellung – so wird die
 /// Berechnung einmal pro Änderung ausgeführt (nicht pro Kachel) und lässt sich
 /// testen. Gesucht und sortiert wird über die beim Import vorberechneten
 /// Felder (`searchText`, `issueSortValue` …), das bleibt auch bei tausenden
-/// Comics schnell.
+/// Comics schnell. Jeder Comic landet in genau einem Abschnitt; die Comics
+/// selbst werden nie verändert.
 enum LibrarySections {
 
     static let noSeriesTitle = "Ohne Serie"
+    static let unknownPublisherTitle = "Unbekannter Verlag"
+    static let unknownYearTitle = "Unbekanntes Erscheinungsjahr"
 
     static func make(
         comics: [Comic],
-        sort: LibrarySortOrder,
-        groupedBySeries: Bool,
+        grouping: LibraryGrouping,
         search: String
     ) -> [LibrarySection] {
 
         let matching = filter(comics, search: search)
 
-        if groupedBySeries {
-            return seriesSections(matching, descending: sort == .issueDescending)
-        }
-
-        switch sort {
-        case .title:
-            return letterSections(
-                matching.sorted { titleOrder($0, $1) },
-                letter: { $0.indexLetter }
-            )
-
-        case .series, .issueAscending, .issueDescending:
-            let descending = sort == .issueDescending
-            return letterSections(
-                matching.sorted { seriesOrder($0, $1, descending: descending) },
-                letter: { AlphabetIndex.letter(for: seriesKey($0)) }
-            )
-
-        case .year:
-            return keyedSections(
-                matching,
-                key: { $0.publicationYear.map(String.init) },
-                missing: "Ohne Jahr",
-                keyOrder: { $0 > $1 }
-            )
+        switch grouping {
+        case .series:
+            return seriesSections(matching)
 
         case .publisher:
             return keyedSections(
                 matching,
+                prefix: "publisher",
                 key: { $0.publisher },
-                missing: "Ohne Verlag",
+                missing: unknownPublisherTitle,
+                indexKey: { AlphabetIndex.letter(for: $0) },
                 keyOrder: { $0.localizedStandardCompare($1) == .orderedAscending }
             )
 
-        case .recentlyAdded:
-            let sorted = matching.sorted { $0.importDate > $1.importDate }
-            return sorted.isEmpty ? [] : [
-                LibrarySection(id: "recent", title: "Zuletzt hinzugefügt", indexLetter: nil, comics: sorted)
-            ]
+        case .year:
+            // Neueste Jahre zuerst
+            return keyedSections(
+                matching,
+                prefix: "year",
+                key: { $0.publicationYear.map(String.init) },
+                missing: unknownYearTitle,
+                indexKey: decade,
+                keyOrder: { $0.localizedStandardCompare($1) == .orderedDescending }
+            )
+
+        case .readingStatus:
+            return statusSections(matching)
         }
     }
 
@@ -135,11 +122,11 @@ enum LibrarySections {
 
     /// Comics ohne Serie werden wie eine eigene „Serie“ ihres Titels behandelt
     static func seriesKey(_ comic: Comic) -> String {
-        comic.seriesName ?? comic.title
+        nonEmpty(comic.seriesName) ?? comic.title
     }
 
-    /// Serie A–Z, darin numerisch nach Ausgabe, bei Gleichstand nach Titel
-    static func seriesOrder(_ lhs: Comic, _ rhs: Comic, descending: Bool = false) -> Bool {
+    /// Serie A–Z, darin numerisch aufsteigend nach Ausgabe, bei Gleichstand nach Titel
+    static func seriesOrder(_ lhs: Comic, _ rhs: Comic) -> Bool {
 
         let series = seriesKey(lhs).localizedStandardCompare(seriesKey(rhs))
         if series != .orderedSame {
@@ -147,7 +134,7 @@ enum LibrarySections {
         }
 
         if !sameIssue(lhs, rhs) {
-            return descending ? issueOrder(rhs, lhs) : issueOrder(lhs, rhs)
+            return issueOrder(lhs, rhs)
         }
 
         return titleOrder(lhs, rhs)
@@ -169,33 +156,41 @@ enum LibrarySections {
         return lhsSuffix.localizedStandardCompare(rhsSuffix) == .orderedAscending
     }
 
+    /// Zuletzt gelesene zuerst; Comics ohne Lesedatum (ältere Versionen)
+    /// danach nach Serie und Ausgabe
+    static func recentlyReadOrder(_ lhs: Comic, _ rhs: Comic) -> Bool {
+        switch (lhs.lastReadDate, rhs.lastReadDate) {
+        case let (lhsDate?, rhsDate?) where lhsDate != rhsDate:
+            return lhsDate > rhsDate
+        case (.some, nil):
+            return true
+        case (nil, .some):
+            return false
+        default:
+            return seriesOrder(lhs, rhs)
+        }
+    }
+
     private static func sameIssue(_ lhs: Comic, _ rhs: Comic) -> Bool {
         lhs.issueSortRank == rhs.issueSortRank
             && lhs.issueSortValue == rhs.issueSortValue
             && (lhs.issueSortSuffix ?? "") == (rhs.issueSortSuffix ?? "")
     }
 
-    // MARK: - Abschnitte
-
-    /// A–Z, „#“ am Ende; Reihenfolge innerhalb bleibt wie sortiert
-    private static func letterSections(
-        _ sorted: [Comic],
-        letter: (Comic) -> String
-    ) -> [LibrarySection] {
-
-        let grouped = Dictionary(grouping: sorted, by: letter)
-
-        return AlphabetIndex.allEntries.compactMap { entry in
-            grouped[entry].map {
-                LibrarySection(id: "letter-\(entry)", title: entry, indexLetter: entry, comics: $0)
-            }
+    /// Leere oder nur aus Leerzeichen bestehende Werte gelten als fehlend
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
         }
+        return value
     }
 
-    /// Ein Abschnitt pro Serie, Ausgaben numerisch; „Ohne Serie“ am Ende
-    private static func seriesSections(_ comics: [Comic], descending: Bool) -> [LibrarySection] {
+    // MARK: - Abschnitte
 
-        let grouped = Dictionary(grouping: comics) { $0.seriesName ?? "" }
+    /// Ein Abschnitt pro Serie, Ausgaben numerisch aufsteigend; „Ohne Serie“ am Ende
+    private static func seriesSections(_ comics: [Comic]) -> [LibrarySection] {
+
+        let grouped = Dictionary(grouping: comics) { nonEmpty($0.seriesName) ?? "" }
 
         let names = grouped.keys
             .filter { !$0.isEmpty }
@@ -206,7 +201,7 @@ enum LibrarySections {
                 id: "series-\(name)",
                 title: name,
                 indexLetter: AlphabetIndex.letter(for: name),
-                comics: (grouped[name] ?? []).sorted { seriesOrder($0, $1, descending: descending) }
+                comics: (grouped[name] ?? []).sorted { seriesOrder($0, $1) }
             )
         }
 
@@ -224,33 +219,82 @@ enum LibrarySections {
         return sections
     }
 
-    /// Abschnitte nach einem Schlüssel (Jahr, Verlag); fehlende Werte am Ende
+    /// Abschnitte nach einem Schlüssel (Verlag, Jahr); fehlende Werte am Ende
     private static func keyedSections(
         _ comics: [Comic],
+        prefix: String,
         key: (Comic) -> String?,
         missing: String,
+        indexKey: (String) -> String?,
         keyOrder: (String, String) -> Bool
     ) -> [LibrarySection] {
 
-        let grouped = Dictionary(grouping: comics) { key($0) ?? "" }
+        let grouped = Dictionary(grouping: comics) { nonEmpty(key($0)) ?? "" }
         let keys = grouped.keys.filter { !$0.isEmpty }.sorted(by: keyOrder)
 
         var sections = keys.map { value in
             LibrarySection(
-                id: "key-\(value)",
+                id: "\(prefix)-\(value)",
                 title: value,
-                indexLetter: nil,
+                indexLetter: indexKey(value),
                 comics: (grouped[value] ?? []).sorted { seriesOrder($0, $1) }
             )
         }
 
         if let rest = grouped[""] {
             sections.append(
-                LibrarySection(id: "key-none", title: missing, indexLetter: nil, comics: rest.sorted { seriesOrder($0, $1) })
+                LibrarySection(
+                    id: "\(prefix)-none",
+                    title: missing,
+                    indexLetter: nil,
+                    comics: rest.sorted { seriesOrder($0, $1) }
+                )
             )
         }
 
         return sections
+    }
+
+    /// Feste Reihenfolge: Weiter → Ungelesen → Gelesen; leere Gruppen entfallen
+    private static func statusSections(_ comics: [Comic]) -> [LibrarySection] {
+
+        let grouped = Dictionary(grouping: comics, by: \.readingStatus)
+
+        let groups: [(ReadingStatus, String, String, String, (Comic, Comic) -> Bool)] = [
+            (.inProgress, "status-inProgress", "Weiter", "book", recentlyReadOrder),
+            (.unread, "status-unread", "Ungelesen", "circle", seriesOrder),
+            (.finished, "status-finished", "Gelesen", "checkmark.circle", seriesOrder)
+        ]
+
+        return groups.compactMap { status, id, title, symbol, order in
+            guard let members = grouped[status], !members.isEmpty else { return nil }
+            return LibrarySection(
+                id: id,
+                title: title,
+                indexLetter: nil,
+                systemImage: symbol,
+                comics: members.sorted(by: order)
+            )
+        }
+    }
+
+    /// Jahrzehnt eines Jahres für die Sprungleiste: „1987“ → „1980“
+    static func decade(_ year: String) -> String? {
+        Int(year).map { String($0 / 10 * 10) }
+    }
+
+    /// Einträge der Sprungleiste: A–Z bzw. die vorhandenen Jahrzehnte
+    /// in der Reihenfolge der Abschnitte (neueste zuerst)
+    static func indexEntries(for sections: [LibrarySection], grouping: LibraryGrouping) -> [String] {
+        guard grouping == .year else { return AlphabetIndex.allEntries }
+
+        var entries: [String] = []
+        for section in sections {
+            if let entry = section.indexLetter, !entries.contains(entry) {
+                entries.append(entry)
+            }
+        }
+        return entries
     }
 
     /// Sprungziel je Buchstabe: der erste Abschnitt mit diesem Buchstaben

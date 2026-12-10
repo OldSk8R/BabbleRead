@@ -35,6 +35,9 @@ final class Comic {
     /// Zuletzt gelesene Seite (0-basiert)
     var lastReadPage: Int = 0
 
+    /// Zeitpunkt des letzten Lesens – `nil` bei Comics aus älteren Versionen
+    var lastReadDate: Date?
+
     /// Titel aus dem Dateinamen. `nil` bei Comics aus älteren Versionen –
     /// dort ist `title` noch der Dateititel (wird beim ersten `apply` übernommen).
     var fileTitle: String?
@@ -173,6 +176,13 @@ extension Comic {
         metadata?.number.map(IssueNumber.init)
     }
 
+    /// Lesestatus – abgeleitet aus `lastReadPage`, wird nicht gespeichert.
+    /// Ein Comic gilt als gelesen, sobald die letzte Seite erreicht wurde.
+    var readingStatus: ReadingStatus {
+        guard lastReadPage > 0 else { return .unread }
+        return lastReadPage >= pageCount - 1 ? .finished : .inProgress
+    }
+
     /// Zusatzzeile für die Kachel: „Serie #Nr · Jahr“ – nur, was der Titel
     /// nicht ohnehin schon zeigt
     var subtitle: String? {
@@ -197,6 +207,16 @@ extension Comic {
     var indexLetter: String {
         AlphabetIndex.letter(for: title)
     }
+}
+
+/// Lesefortschritt eines Comics
+enum ReadingStatus {
+    /// Begonnen, aber noch nicht bis zur letzten Seite gelesen
+    case inProgress
+    /// Noch nicht begonnen (auch: kein gespeicherter Fortschritt)
+    case unread
+    /// Bis zur letzten Seite gelesen
+    case finished
 }
 
 /// Gemeinsame Definition der Buchstaben für Bibliothek und Sprungleiste.

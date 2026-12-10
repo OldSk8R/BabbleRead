@@ -36,6 +36,44 @@ struct TranslationOverlay: View {
             }
         }
     }
+
+    // MARK: Geometrie
+
+    /// Normalisierte Vision-Box (Ursprung unten links) in Seitenkoordinaten
+    static func viewRect(for box: CGRect, pageSize: CGSize) -> CGRect {
+        CGRect(
+            x: box.minX * pageSize.width,
+            y: (1 - box.maxY) * pageSize.height,
+            width: box.width * pageSize.width,
+            height: box.height * pageSize.height
+        )
+    }
+
+    /// Tippfläche einer Region – mindestens 44 pt auf dem Bildschirm
+    static func tapRect(for bounds: CGRect, zoomScale: CGFloat) -> CGRect {
+        let minimum = 44 / max(zoomScale, 0.01)
+        let width = max(bounds.width, minimum)
+        let height = max(bounds.height, minimum)
+        return CGRect(
+            x: bounds.midX - width / 2,
+            y: bounds.midY - height / 2,
+            width: width,
+            height: height
+        )
+    }
+
+    /// Liegt der Punkt (Seitenkoordinaten) auf der Tippfläche einer Region?
+    static func hitsRegion(
+        at point: CGPoint,
+        in analysis: PageAnalysis,
+        pageSize: CGSize,
+        zoomScale: CGFloat
+    ) -> Bool {
+        analysis.regions.contains { region in
+            let bounds = viewRect(for: region.displayBounds, pageSize: pageSize)
+            return tapRect(for: bounds, zoomScale: zoomScale).contains(point)
+        }
+    }
 }
 
 // MARK: - Einzelne Region
@@ -54,7 +92,7 @@ private struct RegionOverlay: View {
 
     var body: some View {
 
-        let bounds = viewRect(for: region.displayBounds)
+        let bounds = TranslationOverlay.viewRect(for: region.displayBounds, pageSize: pageSize)
 
         ZStack(alignment: .topLeading) {
 
@@ -94,14 +132,12 @@ private struct RegionOverlay: View {
     /// Unsichtbare Tippfläche – mindestens 44 pt auf dem Bildschirm
     private func tapArea(_ bounds: CGRect) -> some View {
 
-        let minimum = 44 / zoomState.scale
-        let width = max(bounds.width, minimum)
-        let height = max(bounds.height, minimum)
+        let area = TranslationOverlay.tapRect(for: bounds, zoomScale: zoomState.scale)
 
         return Color.clear
             .contentShape(.rect)
-            .frame(width: width, height: height)
-            .offset(x: bounds.midX - width / 2, y: bounds.midY - height / 2)
+            .frame(width: area.width, height: area.height)
+            .offset(x: area.minX, y: area.minY)
             .onTapGesture(perform: onTap)
             .onLongPressGesture(perform: onShowDetails)
             .accessibilityElement()
@@ -152,15 +188,6 @@ private struct RegionOverlay: View {
             return translation
         }
         return region.text
-    }
-
-    private func viewRect(for box: CGRect) -> CGRect {
-        CGRect(
-            x: box.minX * pageSize.width,
-            y: (1 - box.maxY) * pageSize.height,
-            width: box.width * pageSize.width,
-            height: box.height * pageSize.height
-        )
     }
 }
 

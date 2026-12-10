@@ -35,6 +35,12 @@ struct ComicReaderView: View {
     @State private var showingSettings = false
     @State private var showingPageOverview = false
     @State private var showsNavigation = false
+
+    /// Obere und untere Bedienleiste – immer gemeinsam sichtbar oder verborgen
+    @State private var showsChrome = true
+
+    /// Letzter gemeldeter Zoomzustand der aktiven Seite
+    @State private var isPageZoomed = false
     @State private var thumbnailCache: PageThumbnailCache
     @State private var errorMessage: String?
 
@@ -102,6 +108,18 @@ struct ComicReaderView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.black)
+        // Untere Leiste schwebt über dem Comic, oberhalb des Home-Indikators
+        .overlay(alignment: .bottom) {
+            if showsChrome, !pages.isEmpty {
+                bottomBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        // Obere Leiste: die Navigationsleiste liegt über der Seite, da der
+        // Pager die Safe Area ignoriert – Ausblenden ändert seine Größe nicht
+        .toolbarVisibility(showsChrome ? .visible : .hidden, for: .navigationBar)
+        .statusBarHidden(!showsChrome)
+        .persistentSystemOverlays(showsChrome ? .automatic : .hidden)
         .navigationTitle(comic.title)
         .navigationBarTitleDisplayMode(.inline)
         // Titel und Buttons auf dem schwarzen Hintergrund lesbar halten
@@ -146,6 +164,12 @@ struct ComicReaderView: View {
 
             detailRegion = nil
             translationService.pageDidChange()
+
+            // Die neue Seite steht eingepasst – vom Zoom verborgene Leisten zurückholen
+            if isPageZoomed {
+                isPageZoomed = false
+                setChromeVisible(true)
+            }
             imageCache.updatePrefetchWindow(
                 around: newPage,
                 in: pages,
@@ -242,42 +266,55 @@ struct ComicReaderView: View {
 
     private var pager: some View {
 
-        VStack(spacing: 0) {
+        ReaderPager(
+            pages: pages,
+            currentPage: $currentPage,
+            imageCache: imageCache,
+            store: pageStore,
+            translationService: translationService,
+            showsTranslationLayer: translationEnabled,
+            markerStyle: markerStyle,
+            onTapRegion: { region, url, aspectRatio in
+                detailRegion = nil
+                translationService.toggle(
+                    region,
+                    pageKey: Self.pageKey(for: url),
+                    pageAspectRatio: aspectRatio
+                )
+            },
+            onShowDetails: { region in
+                detailRegion = region
+            },
+            onTapBackground: {
+                setChromeVisible(!showsChrome)
+            },
+            onZoomedChange: { zoomed in
+                // Nur Wechsel werden gemeldet: Hineinzoomen blendet aus,
+                // Rückkehr zur eingepassten Seite blendet ein
+                isPageZoomed = zoomed
+                setChromeVisible(!zoomed)
+            }
+        )
+        // Nur neu auswerten, wenn sich Seite oder Darstellung wirklich ändern
+        .equatable()
+        // Immer Vollbild: Die Bedienleisten liegen darüber, ihr Ein- und
+        // Ausblenden ändert weder Größe noch Zoom der Seite
+        .ignoresSafeArea()
+        .accessibilityAction(named: showsChrome ? "Bedienelemente ausblenden" : "Bedienelemente einblenden") {
+            setChromeVisible(!showsChrome)
+        }
+    }
 
-            ReaderPager(
-                pages: pages,
-                currentPage: $currentPage,
-                imageCache: imageCache,
-                store: pageStore,
-                translationService: translationService,
-                showsTranslationLayer: translationEnabled,
-                markerStyle: markerStyle,
-                onTapRegion: { region, url, aspectRatio in
-                    detailRegion = nil
-                    translationService.toggle(
-                        region,
-                        pageKey: Self.pageKey(for: url),
-                        pageAspectRatio: aspectRatio
-                    )
-                },
-                onShowDetails: { region in
-                    detailRegion = region
-                }
-            )
-            // Nur neu auswerten, wenn sich Seite oder Darstellung wirklich ändern
-            .equatable()
-            // Schnellnavigation schwebt über der Seite – der Comic behält
-            // Größe und Zoom
-            .overlay(alignment: .bottom) {
-                if showsNavigation, pages.count > 1 {
-                    ReaderNavigationControls(
-                        pages: pages,
-                        currentPage: $currentPage,
-                        thumbnails: thumbnailCache
-                    )
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+    /// Seitenzahl und – aufgeklappt – die Schnellnavigation
+    private var bottomBar: some View {
+        VStack(spacing: 8) {
+            if showsNavigation, pages.count > 1 {
+                ReaderNavigationControls(
+                    pages: pages,
+                    currentPage: $currentPage,
+                    thumbnails: thumbnailCache
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
             // Antippbare Seitenzahl – klappt die Schnellnavigation auf
@@ -286,13 +323,21 @@ struct ComicReaderView: View {
                 pageCount: pages.count,
                 isExpanded: $showsNavigation
             )
-            .padding(.bottom, 4)
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func setChromeVisible(_ visible: Bool) {
+        guard showsChrome != visible else { return }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            showsChrome = visible
         }
     }
 
     private func saveReadingPosition() {
         if comic.lastReadPage != currentPage {
             comic.lastReadPage = currentPage
+            comic.lastReadDate = .now
         }
     }
 
@@ -439,6 +484,8 @@ private struct ReaderPager: View, Equatable {
     let markerStyle: MarkerStyle
     let onTapRegion: (TextRegion, URL, CGFloat) -> Void
     let onShowDetails: (TextRegion) -> Void
+    let onTapBackground: () -> Void
+    let onZoomedChange: (Bool) -> Void
 
     nonisolated static func == (lhs: ReaderPager, rhs: ReaderPager) -> Bool {
         MainActor.assumeIsolated {
@@ -469,7 +516,9 @@ private struct ReaderPager: View, Equatable {
                 onTapRegion: { region, aspectRatio in
                     onTapRegion(region, url, aspectRatio)
                 },
-                onShowDetails: onShowDetails
+                onShowDetails: onShowDetails,
+                onTapBackground: onTapBackground,
+                onZoomedChange: onZoomedChange
             )
         }
     }

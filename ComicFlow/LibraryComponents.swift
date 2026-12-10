@@ -120,9 +120,13 @@ struct AlphabetIndexView: View {
     /// Buchstabe unter dem Finger (nil, wenn nicht gewischt wird)
     @Binding var scrubbingLetter: String?
 
-    let onSelect: (String) -> Void
+    /// Einträge von oben nach unten – standardmäßig A–Z und „#“,
+    /// bei der Jahresgruppierung die Jahrzehnte
+    var entries: [String] = AlphabetIndex.allEntries
 
-    private let entries = AlphabetIndex.allEntries
+    var accessibilityTitle = "Alphabetischer Index"
+
+    let onSelect: (String) -> Void
     private let verticalPadding: CGFloat = 8
 
     /// Zeilenhöhe aus der verfügbaren Höhe – im Hochformat groß,
@@ -143,7 +147,7 @@ struct AlphabetIndexView: View {
         .frame(width: 44)
         .sensoryFeedback(.selection, trigger: scrubbingLetter)
         .accessibilityElement()
-        .accessibilityLabel("Alphabetischer Index")
+        .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(currentLetter ?? "")
         .accessibilityAdjustableAction { direction in
             adjustSelection(direction)
@@ -156,12 +160,18 @@ struct AlphabetIndexView: View {
                 Text(letter)
                     .font(.system(size: min(17, max(10, rowHeight * 0.62)), weight: .bold, design: .rounded))
                     .foregroundStyle(style(for: letter))
-                    .frame(width: 28, height: rowHeight)
+                    // Jahreszahlen dürfen schrumpfen, um in die Leiste zu passen
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .frame(width: letter.count > 1 ? 40 : 28, height: rowHeight)
                     .background {
                         if letter == highlightedLetter {
-                            Circle()
+                            Capsule()
                                 .fill(Color.accentColor.opacity(0.18))
-                                .frame(width: min(26, rowHeight + 4), height: min(26, rowHeight + 4))
+                                .frame(
+                                    width: letter.count > 1 ? 40 : min(26, rowHeight + 4),
+                                    height: min(26, rowHeight + 4)
+                                )
                         }
                     }
             }

@@ -29,6 +29,9 @@ struct ReaderPageIndicator: View {
             .foregroundStyle(.white.opacity(0.85))
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
+            // Schwebt über dem Comic – klar vom Seiteninhalt abgegrenzt
+            .background(.ultraThinMaterial, in: .capsule)
+            .environment(\.colorScheme, .dark)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)

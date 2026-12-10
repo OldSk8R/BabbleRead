@@ -32,17 +32,28 @@ struct ZoomableView<Content: View>: UIViewRepresentable {
     /// Optional: erhält den aktuellen Zoomfaktor
     var zoomState: ZoomState?
 
+    /// Einfacher Tap (kein Doppeltipp) – Position und Größe des Inhalts in
+    /// ungezoomten Inhaltskoordinaten (wie die SwiftUI-Ansicht sie sieht)
+    var onSingleTap: ((CGPoint, CGSize) -> Void)?
+
+    /// Meldet nur Wechsel zwischen eingepasst (`false`) und gezoomt (`true`)
+    var onZoomedChange: ((Bool) -> Void)?
+
     private let content: Content
 
     init(
         contentSize: CGSize,
         isActive: Bool,
         zoomState: ZoomState? = nil,
+        onSingleTap: ((CGPoint, CGSize) -> Void)? = nil,
+        onZoomedChange: ((Bool) -> Void)? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.contentSize = contentSize
         self.isActive = isActive
         self.zoomState = zoomState
+        self.onSingleTap = onSingleTap
+        self.onZoomedChange = onZoomedChange
         self.content = content()
     }
 
@@ -60,12 +71,16 @@ struct ZoomableView<Content: View>: UIViewRepresentable {
         scrollView.onZoomChange = { [weak zoomState] scale in
             zoomState?.scale = scale
         }
+        scrollView.onSingleTap = onSingleTap
+        scrollView.onZoomedChange = onZoomedChange
         return scrollView
     }
 
     func updateUIView(_ scrollView: ZoomingScrollView, context: Context) {
         context.coordinator.host.rootView = content
         scrollView.contentAspectSize = contentSize
+        scrollView.onSingleTap = onSingleTap
+        scrollView.onZoomedChange = onZoomedChange
 
         if !isActive {
             scrollView.resetZoom()
@@ -89,6 +104,20 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     private let doubleTapZoomScale: CGFloat = 2.5
 
     var onZoomChange: ((CGFloat) -> Void)?
+    var onSingleTap: ((CGPoint, CGSize) -> Void)?
+    var onZoomedChange: ((Bool) -> Void)?
+
+    /// Zuletzt gemeldeter Zustand – gemeldet wird nur bei einem Wechsel,
+    /// nicht bei jedem Frame des Pinch
+    private var isZoomed = false
+
+    /// Toleranz für Fließkomma-Abweichungen und das Zurückfedern an der
+    /// Mindestgröße: erst darüber gilt die Seite als gezoomt
+    static let zoomTolerance: CGFloat = 0.01
+
+    static func isZoomed(scale: CGFloat, minimum: CGFloat) -> Bool {
+        scale > minimum + zoomTolerance
+    }
 
     var contentAspectSize: CGSize = .zero {
         didSet {
@@ -121,6 +150,16 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         // Einfache Taps auf OCR-Bereiche nicht verzögern
         doubleTap.delaysTouchesEnded = false
         addGestureRecognizer(doubleTap)
+
+        // Einfacher Tap erst, wenn klar ist, dass kein Doppeltipp folgt –
+        // sonst blitzen die Bedienleisten beim Doppeltipp-Zoom kurz auf
+        let singleTap = UITapGestureRecognizer(
+            target: self,
+            action: #selector(handleSingleTap(_:))
+        )
+        singleTap.cancelsTouchesInView = false
+        singleTap.require(toFail: doubleTap)
+        addGestureRecognizer(singleTap)
     }
 
     @available(*, unavailable)
@@ -182,6 +221,10 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         )
     }
 
+    @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+        onSingleTap?(gesture.location(in: zoomedView), zoomedView.bounds.size)
+    }
+
     @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
 
         if zoomScale > minimumZoomScale {
@@ -216,5 +259,11 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
         onZoomChange?(zoomScale)
+
+        let zoomed = Self.isZoomed(scale: zoomScale, minimum: minimumZoomScale)
+        if zoomed != isZoomed {
+            isZoomed = zoomed
+            onZoomedChange?(zoomed)
+        }
     }
 }
