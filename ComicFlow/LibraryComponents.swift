@@ -1,6 +1,6 @@
 //
 //  LibraryComponents.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI
@@ -54,10 +54,28 @@ struct ComicGridItem: View {
 
     let comic: Comic
 
+    /// Auswahlzustand im Auswahlmodus – `nil` außerhalb des Auswahlmodus
+    var isSelected: Bool? = nil
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
 
             ComicCoverView(coverURL: comic.coverURL)
+                .overlay {
+                    if isSelected == true {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(Color.accentColor, lineWidth: 3)
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if let isSelected {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                            .font(.title2)
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, isSelected ? Color.accentColor : Color.black.opacity(0.3))
+                            .padding(6)
+                    }
+                }
 
             Text(comic.title)
                 .font(.subheadline)
@@ -94,6 +112,7 @@ struct ComicGridItem: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isSelected == true ? .isSelected : [])
     }
 }
 

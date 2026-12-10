@@ -1,6 +1,6 @@
 //
 //  LibraryImporter.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

@@ -1,6 +1,6 @@
 //
 //  OPDSServerSettingsView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

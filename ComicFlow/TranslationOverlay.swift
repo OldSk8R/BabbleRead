@@ -1,6 +1,6 @@
 //
 //  TranslationOverlay.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

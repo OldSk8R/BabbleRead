@@ -1,6 +1,6 @@
 //
 //  ComicImporter.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation
@@ -84,6 +84,27 @@ nonisolated enum ComicStorage {
 
         if FileManager.default.fileExists(atPath: folder.path) {
             try FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Entfernt Comic-Ordner ohne zugehörigen Eintrag in der Mediathek –
+    /// z. B. nach einem fehlgeschlagenen Löschen oder wenn eine Texterkennung
+    /// nach dem Löschen noch in den Ordner geschrieben hat.
+    /// Nur beim Start aufrufen, solange kein Import läuft.
+    static func removeOrphanedFolders(keeping ids: Set<UUID>) {
+        let folders = (try? FileManager.default.contentsOfDirectory(
+            at: libraryRoot,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        )) ?? []
+
+        for folder in folders {
+            // Nur Ordner mit Comic-ID als Namen – alles andere bleibt unberührt
+            guard let id = UUID(uuidString: folder.lastPathComponent),
+                  !ids.contains(id) else {
+                continue
+            }
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 }

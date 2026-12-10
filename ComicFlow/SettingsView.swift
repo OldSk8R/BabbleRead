@@ -1,6 +1,6 @@
 //
 //  SettingsView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI
@@ -47,7 +47,7 @@ struct SettingsView: View {
                 Section {
                     Toggle("Übersetzungsfunktion", isOn: $translationEnabled)
                 } footer: {
-                    Text("Ausgeschaltet verhält sich ComicFlow wie ein reiner Comic-Reader – ohne Texterkennung und Markierungen.")
+                    Text("Ausgeschaltet verhält sich BabbleRead wie ein reiner Comic-Reader – ohne Texterkennung und Markierungen.")
                 }
 
                 Group {

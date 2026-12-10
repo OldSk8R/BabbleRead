@@ -1,6 +1,6 @@
 //
 //  ComicDetailView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

@@ -1,6 +1,6 @@
 //
 //  ComicFont.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

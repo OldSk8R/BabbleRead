@@ -1,6 +1,6 @@
 //
 //  PageThumbnailCache.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import UIKit

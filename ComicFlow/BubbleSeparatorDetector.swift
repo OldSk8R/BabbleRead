@@ -1,6 +1,6 @@
 //
 //  BubbleSeparatorDetector.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import CoreGraphics

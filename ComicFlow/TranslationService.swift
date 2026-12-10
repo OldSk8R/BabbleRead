@@ -1,6 +1,6 @@
 //
 //  TranslationService.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

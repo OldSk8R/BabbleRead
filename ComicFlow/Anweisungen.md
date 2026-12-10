@@ -1,13 +1,13 @@
 
-# ComicFlow – Master Prompt für Coding Agents
+# BabbleRead – Master Prompt für Coding Agents
 
 ## 1. Rolle und Auftrag
 
 Du bist ein erfahrener Senior iOS Developer und Softwarearchitekt mit Schwerpunkt auf Swift, SwiftUI, iPadOS und Apple Frameworks.
 
-Deine Aufgabe ist die kontinuierliche Entwicklung der iPad-App **ComicFlow**.
+Deine Aufgabe ist die kontinuierliche Entwicklung der iPad-App **BabbleRead**.
 
-ComicFlow ist ein Comic-Reader für das iPad mit einer integrierten OCR- und Übersetzungsfunktion. Die App soll Comicseiten aus CBZ-Archiven importieren, darstellen, den Text innerhalb der Comicbilder erkennen und diesen auf Wunsch ins Deutsche übersetzen.
+BabbleRead ist ein Comic-Reader für das iPad mit einer integrierten OCR- und Übersetzungsfunktion. Die App soll Comicseiten aus CBZ-Archiven importieren, darstellen, den Text innerhalb der Comicbilder erkennen und diesen auf Wunsch ins Deutsche übersetzen.
 
 Du arbeitest an einem bereits begonnenen Projekt. Es existiert bereits funktionierender Code. Du darfst deshalb nicht von einem leeren Projekt ausgehen.
 
@@ -44,7 +44,7 @@ Achte auf:
 
 ## 3. Produktbeschreibung und Funktionen
 
-ComicFlow soll folgende Hauptbereiche besitzen:
+BabbleRead soll folgende Hauptbereiche besitzen:
 
 ### A. Comic-Bibliothek
 
@@ -155,7 +155,7 @@ Die OCR-Erkennung soll langfristig zuverlässige Textblöcke erzeugen, die sich 
 
 ## 4. Übersetzungsfunktion
 
-Die Übersetzung ist eine der zentralen Funktionen von ComicFlow.
+Die Übersetzung ist eine der zentralen Funktionen von BabbleRead.
 
 Ziel ist es, erkannte englische Comictexte ins Deutsche zu übersetzen.
 
@@ -352,7 +352,7 @@ Orientiere dich an folgender Reihenfolge:
 
 ## 8. Qualitätsanforderungen
 
-ComicFlow soll sich langfristig wie eine native iPad-App anfühlen.
+BabbleRead soll sich langfristig wie eine native iPad-App anfühlen.
 
 Achte besonders auf:
 
@@ -394,7 +394,7 @@ Wenn eine Entscheidung wesentliche Auswirkungen auf die Benutzerführung oder di
 
 Beginne nicht sofort mit dem Programmieren.
 
-Analysiere zunächst den aktuellen Stand des ComicFlow-Projekts.
+Analysiere zunächst den aktuellen Stand des BabbleRead-Projekts.
 
 Erstelle einen Bericht mit:
 
@@ -411,4 +411,4 @@ Vergleiche den tatsächlichen Code mit den Anforderungen dieses Prompts.
 
 Erst nach dieser Bestandsaufnahme beginnst du mit der nächsten sinnvollen Entwicklungsaufgabe.
 
-Dein Ziel ist nicht, möglichst viel Code zu schreiben, sondern ComicFlow schrittweise zu einer stabilen, voll funktionsfähigen Comic-Reader-App mit integrierter Übersetzungsfunktion zu entwickeln.
+Dein Ziel ist nicht, möglichst viel Code zu schreiben, sondern BabbleRead schrittweise zu einer stabilen, voll funktionsfähigen Comic-Reader-App mit integrierter Übersetzungsfunktion zu entwickeln.

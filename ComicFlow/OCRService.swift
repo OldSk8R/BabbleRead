@@ -537,7 +537,7 @@ for line in uniqueLines {
             nil
         ) else {
             throw NSError(
-                domain: "ComicFlow.OCR",
+                domain: "BabbleRead.OCR",
                 code: 1,
                 userInfo: [
                     NSLocalizedDescriptionKey:
@@ -610,7 +610,7 @@ for line in uniqueLines {
             from: image.extent
         ) else {
             throw NSError(
-                domain: "ComicFlow.OCR",
+                domain: "BabbleRead.OCR",
                 code: 2,
                 userInfo: [
                     NSLocalizedDescriptionKey:

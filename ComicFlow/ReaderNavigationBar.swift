@@ -1,6 +1,6 @@
 //
 //  ReaderNavigationBar.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

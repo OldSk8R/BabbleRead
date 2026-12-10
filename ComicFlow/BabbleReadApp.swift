@@ -1,6 +1,6 @@
 //
-//  ComicFlowApp.swift
-//  ComicFlow
+//  BabbleReadApp.swift
+//  BabbleRead
 //
 //  Created by Alex on 11.11.26.
 //
@@ -9,7 +9,7 @@ import SwiftUI
 import SwiftData
 
 @main
-struct ComicFlowApp: App {
+struct BabbleReadApp: App {
 
     private let container: ModelContainer
 
@@ -26,6 +26,12 @@ struct ComicFlowApp: App {
             fatalError("Mediathek konnte nicht geöffnet werden: \(error)")
         }
         _downloadManager = State(initialValue: OPDSDownloadManager(container: container))
+
+        // Reste gelöschter Comics entfernen. Ohne lesbare Mediathek wird nichts
+        // angefasst – sonst gingen alle Comics verloren.
+        if let comics = try? container.mainContext.fetch(FetchDescriptor<Comic>()) {
+            ComicStorage.removeOrphanedFolders(keeping: Set(comics.map(\.id)))
+        }
     }
 
     var body: some Scene {

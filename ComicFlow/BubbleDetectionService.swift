@@ -1,6 +1,6 @@
 //
 //  BubbleDetectionService.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

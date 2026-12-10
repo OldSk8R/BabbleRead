@@ -1,6 +1,6 @@
 //
 //  TextRegion.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

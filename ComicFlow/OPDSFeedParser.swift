@@ -1,6 +1,6 @@
 //
 //  OPDSFeedParser.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation
@@ -15,7 +15,7 @@ nonisolated struct OPDSAcquisition: Sendable, Hashable {
     /// Dateigröße laut Katalog (Bytes)
     let length: Int64?
 
-    /// ComicFlow importiert ZIP-basierte Comic-Archive (CBZ)
+    /// BabbleRead importiert ZIP-basierte Comic-Archive (CBZ)
     var isImportable: Bool {
         let type = (type ?? "").lowercased()
         let pathExtension = url.pathExtension.lowercased()
@@ -58,7 +58,7 @@ nonisolated struct OPDSEntry: Identifiable, Sendable, Hashable {
         acquisitions.isEmpty && navigationURL != nil
     }
 
-    /// Bevorzugtes, von ComicFlow importierbares Download-Angebot
+    /// Bevorzugtes, von BabbleRead importierbares Download-Angebot
     var importableAcquisition: OPDSAcquisition? {
         acquisitions.first(where: \.isImportable)
     }

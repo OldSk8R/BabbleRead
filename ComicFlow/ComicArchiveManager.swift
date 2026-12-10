@@ -1,6 +1,6 @@
 //
 //  ComicArchiveManager.swift
-//  ComicFlow
+//  BabbleRead
 //
 //  Created by Alex on 11.11.26.
 //
@@ -81,7 +81,7 @@ nonisolated struct ComicArchiveManager {
 
         guard !extractedPages.isEmpty else {
             throw NSError(
-                domain: "ComicFlow",
+                domain: "BabbleRead",
                 code: 2,
                 userInfo: [
                     NSLocalizedDescriptionKey:
@@ -107,7 +107,7 @@ nonisolated struct ComicArchiveManager {
     private static func openArchive(at url: URL) throws -> Archive {
         guard let archive = Archive(url: url, accessMode: .read) else {
             throw NSError(
-                domain: "ComicFlow",
+                domain: "BabbleRead",
                 code: 1,
                 userInfo: [
                     NSLocalizedDescriptionKey:

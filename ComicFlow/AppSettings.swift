@@ -1,6 +1,6 @@
 //
 //  AppSettings.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

@@ -1,6 +1,6 @@
 //
 //  PageAnalysisStore.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

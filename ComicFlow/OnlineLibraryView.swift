@@ -1,6 +1,6 @@
 //
 //  OnlineLibraryView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI
@@ -742,7 +742,7 @@ struct OPDSEntryDetailView: View {
             Label("Bereits in der Mediathek", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green)
         } else if entry.importableAcquisition == nil {
-            Label("Format nicht unterstützt – ComicFlow kann nur CBZ-Archive importieren.", systemImage: "exclamationmark.triangle")
+            Label("Format nicht unterstützt – BabbleRead kann nur CBZ-Archive importieren.", systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.orange)
         } else if let job, !job.state.isFinished {
             VStack(alignment: .leading, spacing: 8) {

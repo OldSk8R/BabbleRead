@@ -22,6 +22,11 @@ struct ContentView: View {
     @State private var showingSettings = false
     @State private var showingOnlineLibrary = false
 
+    /// Auswahlmodus zum Löschen mehrerer Comics bzw. ganzer Gruppen
+    @State private var isSelecting = false
+    @State private var selection = LibrarySelection()
+    @State private var showingDeleteConfirmation = false
+
     @Environment(OPDSDownloadManager.self) private var downloadManager
     @State private var navigationPath: [Comic] = []
 
@@ -77,7 +82,7 @@ struct ContentView: View {
     private var grouping = LibraryGrouping.series
 
     private let columns = [
-        GridItem(.adaptive(minimum: 125, maximum: 200), spacing: 20, alignment: .top)
+        GridItem(.adaptive(minimum: 100, maximum: 200), spacing: 20, alignment: .top)
     ]
 
     // MARK: - Benutzeroberfläche
@@ -97,42 +102,21 @@ struct ContentView: View {
                     libraryGrid(sections)
                 }
             }
-            .navigationTitle("Meine Comics")
+            .navigationTitle(isSelecting ? selectionTitle : "Meine Comics")
             .navigationDestination(for: Comic.self) { comic in
                 ComicReaderView(comic: comic)
             }
             .searchable(text: $searchText, prompt: "Titel, Serie, Autor, Verlag, Charakter …")
+            .safeAreaInset(edge: .bottom) {
+                if isSelecting {
+                    selectionBar
+                }
+            }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showingSettings = true
-                    } label: {
-                        Label("Einstellungen", systemImage: "gearshape")
-                    }
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingOnlineLibrary = true
-                    } label: {
-                        Label("Online-Bibliothek", systemImage: "network")
-                    }
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    groupingMenu
-                }
-
-                ToolbarItem(placement: .primaryAction) {
-                    if isImporting {
-                        ProgressView()
-                    } else {
-                        Button {
-                            showingImporter = true
-                        } label: {
-                            Label("Comic importieren", systemImage: "plus")
-                        }
-                    }
+                if isSelecting {
+                    selectionToolbar
+                } else {
+                    libraryToolbar
                 }
             }
         }
@@ -144,6 +128,13 @@ struct ContentView: View {
                 search: searchText
             )
             sectionsReady = true
+
+            // Nur sichtbare Comics bleiben ausgewählt – gelöscht wird nie,
+            // was gerade nicht zu sehen ist
+            selection.keepOnly(sections)
+            if comics.isEmpty {
+                endSelection()
+            }
         }
 
         // Comics aus älteren Versionen einmalig um Such- und Sortierfelder ergänzen
@@ -193,7 +184,7 @@ struct ContentView: View {
         }
 
         .alert(
-            "ComicFlow",
+            "BabbleRead",
             isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -218,6 +209,138 @@ struct ContentView: View {
         } message: { _ in
             Text("Der Comic und alle seine Seiten werden von diesem iPad entfernt.")
         }
+
+        .confirmationDialog(
+            deleteConfirmationTitle,
+            isPresented: $showingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button(deleteButtonTitle, role: .destructive) {
+                deleteSelection()
+            }
+            Button("Abbrechen", role: .cancel) { }
+        } message: {
+            Text(selection.count == 1
+                 ? "Der Comic und alle seine Seiten werden von diesem iPad entfernt. Dies kann nicht rückgängig gemacht werden."
+                 : "Die Comics und alle ihre Seiten werden von diesem iPad entfernt. Dies kann nicht rückgängig gemacht werden.")
+        }
+    }
+
+    // MARK: - Symbolleisten
+
+    @ToolbarContentBuilder
+    private var libraryToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                showingSettings = true
+            } label: {
+                Label("Einstellungen", systemImage: "gearshape")
+            }
+        }
+
+        if !comics.isEmpty {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Auswählen") {
+                    isSelecting = true
+                }
+            }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            Button {
+                showingOnlineLibrary = true
+            } label: {
+                Label("Online-Bibliothek", systemImage: "network")
+            }
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            groupingMenu
+        }
+
+        ToolbarItem(placement: .primaryAction) {
+            if isImporting {
+                ProgressView()
+            } else {
+                Button {
+                    showingImporter = true
+                } label: {
+                    Label("Comic importieren", systemImage: "plus")
+                }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var selectionToolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            let allSelected = selection.allSelected(in: sections)
+
+            Button(allSelected ? "Keine auswählen" : "Alle auswählen") {
+                if allSelected {
+                    selection.removeAll()
+                } else {
+                    selection.selectAll(in: sections)
+                }
+            }
+            .disabled(sections.isEmpty)
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Fertig") {
+                endSelection()
+            }
+        }
+    }
+
+    // MARK: - Auswahl
+
+    private var selectionTitle: String {
+        selection.isEmpty ? "Comics auswählen" : "\(selection.count) ausgewählt"
+    }
+
+    private var deleteConfirmationTitle: String {
+        selection.count == 1 ? "1 Comic löschen?" : "\(selection.count) Comics löschen?"
+    }
+
+    private var deleteButtonTitle: String {
+        selection.count == 1 ? "1 Comic löschen" : "\(selection.count) Comics löschen"
+    }
+
+    /// Auswahl links, Löschen deutlich abgesetzt rechts – damit ein Tippen
+    /// auf die Auswahl nie versehentlich zum Löschen wird
+    private var selectionBar: some View {
+        HStack {
+            Button("Auswahl aufheben") {
+                selection.removeAll()
+            }
+            .disabled(selection.isEmpty)
+
+            Spacer()
+
+            Text(selection.count == 1 ? "1 Comic ausgewählt" : "\(selection.count) Comics ausgewählt")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+
+            Spacer()
+
+            Button(role: .destructive) {
+                showingDeleteConfirmation = true
+            } label: {
+                Label("Löschen", systemImage: "trash")
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .disabled(selection.isEmpty)
+        }
+        .padding()
+        .background(.bar)
+    }
+
+    private func endSelection() {
+        isSelecting = false
+        selection.removeAll()
     }
 
     private var groupingMenu: some View {
@@ -266,24 +389,7 @@ struct ContentView: View {
                         LazyVGrid(columns: columns, alignment: .leading, spacing: 24) {
 
                             ForEach(section.comics) { comic in
-
-                                NavigationLink(value: comic) {
-                                    ComicGridItem(comic: comic)
-                                }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("Informationen", systemImage: "info.circle") {
-                                        comicForDetails = comic
-                                    }
-
-                                    Button(
-                                        "Löschen",
-                                        systemImage: "trash",
-                                        role: .destructive
-                                    ) {
-                                        comicToDelete = comic
-                                    }
-                                }
+                                gridCell(comic)
                             }
                         }
                     }
@@ -329,7 +435,80 @@ struct ContentView: View {
         }
     }
 
+    /// Im Auswahlmodus wählt ein Tippen aus, sonst öffnet es den Reader
+    @ViewBuilder
+    private func gridCell(_ comic: Comic) -> some View {
+        if isSelecting {
+            Button {
+                selection.toggle(comic)
+            } label: {
+                ComicGridItem(comic: comic, isSelected: selection.contains(comic))
+            }
+            .buttonStyle(.plain)
+        } else {
+            NavigationLink(value: comic) {
+                ComicGridItem(comic: comic)
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Informationen", systemImage: "info.circle") {
+                    comicForDetails = comic
+                }
+
+                Button(
+                    "Löschen",
+                    systemImage: "trash",
+                    role: .destructive
+                ) {
+                    comicToDelete = comic
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func sectionHeader(_ section: LibrarySection) -> some View {
+        if isSelecting {
+            let state = selection.state(of: section)
+
+            // Ganze Gruppe auswählen: vollständig → abwählen, sonst alle auswählen
+            Button {
+                selection.toggle(section)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: selectionSymbol(for: state))
+                        .font(.title2)
+                        .foregroundStyle(state == .none ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                    sectionHeaderContent(section)
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(selectionDescription(for: state))
+            .accessibilityHint("Wählt alle Comics dieser Gruppe aus oder ab")
+        } else {
+            sectionHeaderContent(section)
+        }
+    }
+
+    private func selectionSymbol(for state: GroupSelectionState) -> String {
+        switch state {
+        case .none: "circle"
+        case .partial: "minus.circle.fill"
+        case .all: "checkmark.circle.fill"
+        }
+    }
+
+    private func selectionDescription(for state: GroupSelectionState) -> String {
+        switch state {
+        case .none: "nicht ausgewählt"
+        case .partial: "teilweise ausgewählt"
+        case .all: "vollständig ausgewählt"
+        }
+    }
+
+    private func sectionHeaderContent(_ section: LibrarySection) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if let systemImage = section.systemImage {
                 Image(systemName: systemImage)
@@ -421,13 +600,21 @@ struct ContentView: View {
     // MARK: - Comic löschen
 
     private func delete(_ comic: Comic) {
+        delete([comic.id])
+    }
 
-        let id = comic.id
-        modelContext.delete(comic)
+    private func deleteSelection() {
+        delete(selection.ids)
+        endSelection()
+    }
 
+    private func delete(_ ids: Set<UUID>) {
         do {
-            try modelContext.save()
-            try ComicStorage.removeFiles(for: id)
+            let result = try LibraryDeleter.delete(ids, context: modelContext)
+
+            if !result.failedFileRemovals.isEmpty {
+                alertMessage = "Einige Dateien konnten nicht entfernt werden und werden beim nächsten Start aufgeräumt:\n\(result.failedFileRemovals.joined(separator: "\n"))"
+            }
         } catch {
             alertMessage = "Löschen fehlgeschlagen: \(error.localizedDescription)"
         }

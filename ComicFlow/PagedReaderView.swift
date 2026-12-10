@@ -1,6 +1,6 @@
 //
 //  PagedReaderView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

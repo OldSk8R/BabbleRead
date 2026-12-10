@@ -1,6 +1,6 @@
 //
 //  PerformanceLog.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation
@@ -19,8 +19,8 @@ import QuartzCore
 /// - Ereignis `Hitch` – (nur DEBUG) ein Frame hat deutlich zu lange gedauert
 nonisolated enum PerformanceLog {
 
-    static let logger = Logger(subsystem: "alex.hauth.ComicFlow", category: "Performance")
-    static let signposter = OSSignposter(subsystem: "alex.hauth.ComicFlow", category: .pointsOfInterest)
+    static let logger = Logger(subsystem: "alex.hauth.BabbleRead", category: "Performance")
+    static let signposter = OSSignposter(subsystem: "alex.hauth.BabbleRead", category: .pointsOfInterest)
 }
 
 #if DEBUG

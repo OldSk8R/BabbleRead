@@ -1,6 +1,6 @@
 //
 //  OPDSDownloadManager.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation

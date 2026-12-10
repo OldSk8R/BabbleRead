@@ -213,3 +213,163 @@ struct LibrarySectionsTests {
         #expect(sections.map(\.title) == ["Saga"])
     }
 }
+
+/// Auswahl und Löschen in der Mediathek (`LibrarySelection`, `LibraryDeleter`)
+@MainActor
+struct LibraryDeletionTests {
+
+    private let container: ModelContainer
+
+    init() throws {
+        container = try ModelContainer(
+            for: Comic.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+    }
+
+    private var context: ModelContext { container.mainContext }
+
+    /// Comic mit Serie und einem (leeren) Ordner in der Bibliotheksablage
+    private func comic(_ title: String, series: String) throws -> Comic {
+        let comic = Comic(id: UUID(), title: title, originalFileName: "\(title).cbz", fileSize: 0, pageCount: 10)
+        var metadata = ComicMetadata()
+        metadata.series = series
+        comic.apply(metadata)
+        context.insert(comic)
+
+        try FileManager.default.createDirectory(
+            at: ComicStorage.pagesFolderURL(for: comic.id),
+            withIntermediateDirectories: true
+        )
+        return comic
+    }
+
+    private func folderExists(_ id: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: ComicStorage.folderURL(for: id).path)
+    }
+
+    private func cleanUp(_ comics: [Comic]) {
+        for comic in comics {
+            try? ComicStorage.removeFiles(for: comic.id)
+        }
+    }
+
+    // MARK: - Auswahl
+
+    @Test func groupSelectionHasThreeStates() throws {
+        let comics = [try comic("Saga 1", series: "Saga"), try comic("Saga 2", series: "Saga")]
+        defer { cleanUp(comics) }
+        let section = try #require(LibrarySections.make(comics: comics, grouping: .series, search: "").first)
+
+        var selection = LibrarySelection()
+        #expect(selection.state(of: section) == .none)
+
+        selection.toggle(section)
+        #expect(selection.state(of: section) == .all)
+        #expect(selection.count == 2)
+
+        // Einzelnen Comic abwählen → Gruppe nur noch teilweise ausgewählt
+        selection.toggle(comics[0])
+        #expect(selection.state(of: section) == .partial)
+
+        // Teilweise → vollständig → keine
+        selection.toggle(section)
+        #expect(selection.state(of: section) == .all)
+        selection.toggle(section)
+        #expect(selection.state(of: section) == .none)
+        #expect(selection.isEmpty)
+    }
+
+    @Test func selectionKeepsOnlyVisibleComics() throws {
+        let comics = [try comic("Saga 1", series: "Saga"), try comic("Batman 1", series: "Batman")]
+        defer { cleanUp(comics) }
+
+        var selection = LibrarySelection()
+        selection.selectAll(in: LibrarySections.make(comics: comics, grouping: .series, search: ""))
+        #expect(selection.count == 2)
+
+        selection.keepOnly(LibrarySections.make(comics: comics, grouping: .series, search: "saga"))
+        #expect(selection.ids == [comics[0].id])
+    }
+
+    // MARK: - Löschen
+
+    @Test func deletesOnlySelectedComicsAndTheirFiles() throws {
+        let saga1 = try comic("Saga 1", series: "Saga")
+        let saga2 = try comic("Saga 2", series: "Saga")
+        let batman = try comic("Batman 1", series: "Batman")
+        defer { cleanUp([saga1, saga2, batman]) }
+        try context.save()
+
+        let result = try LibraryDeleter.delete([saga1.id], context: context)
+
+        #expect(result.deletedCount == 1)
+        #expect(result.failedFileRemovals.isEmpty)
+        let remaining = try context.fetch(FetchDescriptor<Comic>())
+        #expect(Set(remaining.map(\.id)) == [saga2.id, batman.id])
+        #expect(!folderExists(saga1.id))
+        #expect(folderExists(saga2.id))
+        #expect(folderExists(batman.id))
+    }
+
+    @Test func deletingGroupRemovesOnlyThatGroup() throws {
+        let comics = [
+            try comic("Saga 1", series: "Saga"),
+            try comic("Saga 2", series: "Saga"),
+            try comic("Batman 1", series: "Batman")
+        ]
+        defer { cleanUp(comics) }
+        try context.save()
+
+        let sections = LibrarySections.make(comics: comics, grouping: .series, search: "")
+        let saga = try #require(sections.first { $0.title == "Saga" })
+        var selection = LibrarySelection()
+        selection.toggle(saga)
+
+        let result = try LibraryDeleter.delete(selection.ids, context: context)
+        #expect(result.deletedCount == 2)
+
+        let remaining = try context.fetch(FetchDescriptor<Comic>())
+        let after = LibrarySections.make(comics: remaining, grouping: .series, search: "")
+        #expect(after.map(\.title) == ["Batman"])
+        #expect(after.first?.comics.map(\.id) == [comics[2].id])
+        #expect(folderExists(comics[2].id))
+    }
+
+    @Test func emptySelectionDeletesNothing() throws {
+        let saga = try comic("Saga 1", series: "Saga")
+        defer { cleanUp([saga]) }
+        try context.save()
+
+        let result = try LibraryDeleter.delete([], context: context)
+
+        #expect(result.deletedCount == 0)
+        #expect(try context.fetchCount(FetchDescriptor<Comic>()) == 1)
+        #expect(folderExists(saga.id))
+    }
+
+    @Test func removesOnlyOrphanedComicFolders() throws {
+        let kept = try comic("Saga 1", series: "Saga")
+        let orphanID = UUID()
+        let otherFolder = ComicStorage.libraryRoot.appending(path: "kein-comic-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: ComicStorage.folderURL(for: orphanID), withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: otherFolder, withIntermediateDirectories: true)
+        defer {
+            cleanUp([kept])
+            try? fileManager.removeItem(at: ComicStorage.folderURL(for: orphanID))
+            try? fileManager.removeItem(at: otherFolder)
+        }
+
+        // Ordner der echten App-Mediathek im Test-Host nicht anfassen
+        let existing = (try? fileManager.contentsOfDirectory(at: ComicStorage.libraryRoot, includingPropertiesForKeys: nil))?
+            .compactMap { UUID(uuidString: $0.lastPathComponent) }
+            .filter { $0 != orphanID } ?? []
+
+        ComicStorage.removeOrphanedFolders(keeping: Set(existing).union([kept.id]))
+
+        #expect(!folderExists(orphanID))
+        #expect(folderExists(kept.id))
+        #expect(fileManager.fileExists(atPath: otherFolder.path))
+    }
+}

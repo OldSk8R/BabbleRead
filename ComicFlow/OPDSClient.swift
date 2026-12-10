@@ -1,6 +1,6 @@
 //
 //  OPDSClient.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import Foundation
@@ -45,7 +45,7 @@ nonisolated enum OPDSError: LocalizedError, Equatable {
         case .notOPDS:
             "Unter dieser Adresse wurde kein OPDS-Katalog gefunden."
         case .unsupportedVersion:
-            "Dieser Server verwendet OPDS 2.0 (JSON). ComicFlow unterstützt derzeit OPDS 1.x."
+            "Dieser Server verwendet OPDS 2.0 (JSON). BabbleRead unterstützt derzeit OPDS 1.x."
         case .noSearch:
             "Dieser Katalog bietet keine Suche an."
         case .incompleteDownload(let expected, let received):
@@ -53,7 +53,7 @@ nonisolated enum OPDSError: LocalizedError, Equatable {
         case .invalidArchive:
             "Die heruntergeladene Datei ist kein gültiges Comic-Archiv (CBZ)."
         case .unsupportedFormat(let format):
-            "Das Format \(format) wird von ComicFlow nicht unterstützt."
+            "Das Format \(format) wird von BabbleRead nicht unterstützt."
         }
     }
 

@@ -1,6 +1,6 @@
 //
 //  ZoomableView.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import SwiftUI

@@ -1,6 +1,6 @@
 //
 //  PageRaster.swift
-//  ComicFlow
+//  BabbleRead
 //
 
 import CoreGraphics
