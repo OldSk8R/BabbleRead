@@ -6,6 +6,7 @@
 import CoreGraphics
 import ImageIO
 import Foundation
+import UniformTypeIdentifiers
 
 /// Verkleinerte Pixelkarte einer Comicseite für die Bildanalyse.
 ///
@@ -16,7 +17,7 @@ nonisolated struct PageRaster: Sendable {
 
     static let defaultWidth = 1000
 
-    let width: Int	
+    let width: Int
     let height: Int
 
     /// Helligkeit 0–255 pro Pixel, Zeile für Zeile von oben
@@ -25,20 +26,34 @@ nonisolated struct PageRaster: Sendable {
     /// RGBA pro Pixel (4 Bytes), gleiche Anordnung wie `luminance`
     private let rgba: [UInt8]
 
+    /// Dekodiert die Seite direkt in ungefähr der Zielgröße (ImageIO
+    /// verkleinert beim Lesen) statt erst in voller Auflösung – bei großen
+    /// Seiten spart das rund 100 MB Spitzenspeicher. Die EXIF-Ausrichtung
+    /// wird wie in der Anzeige angewendet, damit die Koordinaten passen.
     init?(contentsOf url: URL, maxWidth: Int = defaultWidth) {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+              let size = PageImageIO.orientedPixelSize(of: source),
+              size.width > 0 else {
             return nil
         }
 
-        self.init(image: image, maxWidth: maxWidth)
+        // Längste Seite so wählen, dass die Breite mindestens `maxWidth` beträgt
+        let scale = min(1, Double(maxWidth) / Double(size.width))
+        let longestSide = Int((Double(max(size.width, size.height)) * scale).rounded(.up))
+
+        guard let image = PageImageIO.orientedImage(from: source, maxPixelSize: longestSide) else {
+            return nil
+        }
+
+        // Zielgröße aus den Originalmaßen – unabhängig von Rundungen beim Dekodieren
+        self.init(
+            image: image,
+            width: max(1, Int(Double(size.width) * scale)),
+            height: max(1, Int(Double(size.height) * scale))
+        )
     }
 
-    init?(image: CGImage, maxWidth: Int = defaultWidth) {
-
-        let scale = min(1, Double(maxWidth) / Double(image.width))
-        let width = max(1, Int(Double(image.width) * scale))
-        let height = max(1, Int(Double(image.height) * scale))
+    private init?(image: CGImage, width: Int, height: Int) {
 
         var rgba = [UInt8](repeating: 0, count: width * height * 4)
 
@@ -136,6 +151,11 @@ nonisolated struct PageRaster: Sendable {
             }
         }
 
+        return Self.median(ofHistogram: histogram, count: count)
+    }
+
+    /// Median eines 256-stufigen Histogramms mit `count` Einträgen
+    static func median(ofHistogram histogram: [Int], count: Int) -> Int? {
         var accumulated = 0
 
         for (value, amount) in histogram.enumerated() {
@@ -146,5 +166,69 @@ nonisolated struct PageRaster: Sendable {
         }
 
         return nil
+    }
+}
+
+/// Gemeinsame ImageIO-Hilfen für Seiten, Vorschaubilder und Texterkennung.
+nonisolated enum PageImageIO {
+
+    /// Pixelgröße nach Anwendung der EXIF-Ausrichtung – ohne zu dekodieren
+    static func orientedPixelSize(of source: CGImageSource) -> (width: Int, height: Int)? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            return nil
+        }
+
+        // EXIF-Ausrichtung 5–8 bedeutet: Breite und Höhe sind vertauscht
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        return orientation >= 5 ? (height, width) : (width, height)
+    }
+
+    /// Dekodiert ein Bild richtig ausgerichtet, auf Wunsch verkleinert.
+    /// Ohne `maxPixelSize` in voller Auflösung. Kleinere Bilder werden nie
+    /// hochskaliert.
+    static func orientedImage(
+        from source: CGImageSource,
+        maxPixelSize: Int? = nil,
+        cacheImmediately: Bool = false
+    ) -> CGImage? {
+
+        guard let size = maxPixelSize
+                ?? orientedPixelSize(of: source).map({ max($0.width, $0.height) }) else {
+            return nil
+        }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: cacheImmediately,
+            kCGImageSourceThumbnailMaxPixelSize: size
+        ]
+
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+
+    static func orientedImage(at url: URL, maxPixelSize: Int? = nil, cacheImmediately: Bool = false) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return nil
+        }
+        return orientedImage(from: source, maxPixelSize: maxPixelSize, cacheImmediately: cacheImmediately)
+    }
+
+    /// Schreibt ein JPEG (Cover, Seitenvorschauen)
+    @discardableResult
+    static func writeJPEG(_ image: CGImage, to url: URL, quality: Double) -> Bool {
+        guard let destination = CGImageDestinationCreateWithURL(
+            url as CFURL, UTType.jpeg.identifier as CFString, 1, nil
+        ) else {
+            return false
+        }
+
+        CGImageDestinationAddImage(
+            destination, image,
+            [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
+        )
+        return CGImageDestinationFinalize(destination)
     }
 }

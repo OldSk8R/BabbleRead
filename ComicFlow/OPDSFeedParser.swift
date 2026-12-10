@@ -195,6 +195,12 @@ nonisolated struct OPDS1AtomParser: OPDSFeedParsing {
             }
         }
 
+        /// Manche Server liefern Titel oder Beschreibungen als CDATA-Block
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            guard let string = String(data: CDATABlock, encoding: .utf8) else { return }
+            self.parser(parser, foundCharacters: string)
+        }
+
         func parser(
             _ parser: XMLParser,
             didEndElement elementName: String,

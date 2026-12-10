@@ -75,6 +75,9 @@ struct PagedReaderView<Page: View>: UIViewControllerRepresentable {
             currentPage > (coordinator.displayedIndex(in: pageViewController) ?? 0) ? .forward : .reverse
 
         pageViewController.setViewControllers([target], direction: direction, animated: false)
+
+        // Controller der alten Umgebung freigeben – jeder hält ein Vollbild
+        coordinator.prune(around: currentPage)
     }
 
     // MARK: - Coordinator
@@ -115,7 +118,7 @@ struct PagedReaderView<Page: View>: UIViewControllerRepresentable {
         }
 
         /// Nur das Umfeld der aktuellen Seite behalten – begrenzt den Speicher
-        private func prune(around index: Int) {
+        func prune(around index: Int) {
             controllers = controllers.filter { abs($0.key - index) <= 2 }
         }
 

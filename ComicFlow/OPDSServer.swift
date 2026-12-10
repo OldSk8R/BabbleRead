@@ -36,7 +36,9 @@ final class OPDSServer {
         OPDSServer.normalizedURL(from: catalogURLString)
     }
 
-    /// Zugangsdaten für Netzwerkanfragen (Passwort aus der Keychain)
+    /// Zugangsdaten für Netzwerkanfragen (Passwort aus der Keychain).
+    /// Ein fehlender Keychain-Eintrag bedeutet ein leeres Passwort – manche
+    /// Server (z. B. Calibre-Web) erlauben Konten ohne Passwort.
     var credentials: OPDSCredentials? {
         guard let username, !username.isEmpty else { return nil }
         return OPDSCredentials(username: username, password: KeychainStore.password(for: id) ?? "")
@@ -74,6 +76,9 @@ nonisolated struct OPDSCredentials: Sendable, Equatable {
 /// Speichert OPDS-Passwörter sicher in der iOS-Keychain.
 nonisolated enum KeychainStore {
 
+    /// Name aus der Zeit, als die App noch „ComicFlow“ hieß. Darf nicht
+    /// umbenannt werden – sonst sind die gespeicherten Passwörter
+    /// bestehender Installationen nicht mehr auffindbar.
     private static let service = "ComicFlow.OPDS"
 
     private static func query(for serverID: UUID) -> [String: Any] {
@@ -106,7 +111,12 @@ nonisolated enum KeychainStore {
 
         let data = Data(password.utf8)
         let query = query(for: serverID)
-        let update: [String: Any] = [kSecValueData as String: data]
+        // Auch im Hintergrund nach dem ersten Entsperren nutzbar (z. B. für laufende Downloads)
+        let accessibility = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: accessibility
+        ]
 
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
         if status == errSecSuccess {
@@ -117,8 +127,7 @@ nonisolated enum KeychainStore {
 
         var item = query
         item[kSecValueData as String] = data
-        // Auch im Hintergrund nach dem ersten Entsperren nutzbar (z. B. für laufende Downloads)
-        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        item[kSecAttrAccessible as String] = accessibility
         return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
     }
 

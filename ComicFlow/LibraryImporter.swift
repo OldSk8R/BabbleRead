@@ -20,12 +20,6 @@ enum LibraryImportResult {
     case metadataUpdated(Comic)
     /// Bereits vorhanden – nichts verändert
     case duplicate(Comic)
-
-    var comic: Comic {
-        switch self {
-        case .imported(let comic), .metadataUpdated(let comic), .duplicate(let comic): comic
-        }
-    }
 }
 
 /// Der eine Importweg in die Mediathek – genutzt von der Dateiauswahl und
@@ -46,23 +40,29 @@ enum LibraryImporter {
         in context: ModelContext
     ) -> Comic? {
 
-        let comics = (try? context.fetch(FetchDescriptor<Comic>())) ?? []
-
         if let sourceIdentifier,
-           let match = comics.first(where: { $0.sourceIdentifier == sourceIdentifier }) {
+           let match = first(#Predicate<Comic> { $0.sourceIdentifier == sourceIdentifier }, in: context) {
             return match
         }
 
         if let contentHash,
-           let match = comics.first(where: { $0.contentHash == contentHash }) {
+           let match = first(#Predicate<Comic> { $0.contentHash == contentHash }, in: context) {
             return match
         }
 
         if let fileName, let fileSize {
-            return comics.first { $0.originalFileName == fileName && $0.fileSize == fileSize }
+            return first(#Predicate<Comic> {
+                $0.originalFileName == fileName && $0.fileSize == fileSize
+            }, in: context)
         }
 
         return nil
+    }
+
+    private static func first(_ predicate: Predicate<Comic>, in context: ModelContext) -> Comic? {
+        var descriptor = FetchDescriptor<Comic>(predicate: predicate)
+        descriptor.fetchLimit = 1
+        return try? context.fetch(descriptor).first
     }
 
     /// Importiert eine Archivdatei (CBZ) in die Mediathek.
@@ -82,25 +82,42 @@ enum LibraryImporter {
 
         let fileSize = ComicImporter.fileSize(of: fileURL)
 
-        // Schnelle Prüfung ohne Dateiinhalt
-        if let known = existingComic(
-            sourceIdentifier: source?.identifier,
-            fileName: originalFileName,
-            fileSize: fileSize,
-            in: context
-        ) {
+        // Schnelle Prüfung ohne Dateiinhalt (OPDS-Kennung)
+        if let source, let known = existingComic(sourceIdentifier: source.identifier, in: context) {
             return try await handleKnown(known, fileURL: fileURL, updateMetadata: updateMetadataIfKnown, context: context)
         }
 
-        // Gleicher Inhalt unter anderem Namen?
         let hash = try await ComicImporter.contentHash(of: fileURL)
 
+        // Gleicher Inhalt – auch unter anderem Namen
         if let known = existingComic(contentHash: hash, in: context) {
+            return try await handleKnown(known, fileURL: fileURL, updateMetadata: updateMetadataIfKnown, context: context)
+        }
+
+        // Dateiname + Größe gilt nur für ältere Einträge ohne gespeicherten Hash.
+        // Bei vorhandenem Hash hat die Prüfung oben bereits entschieden – sonst
+        // bekäme ein anderes Archiv gleicher Größe fremde Metadaten.
+        if let known = existingComic(fileName: originalFileName, fileSize: fileSize, in: context),
+           known.contentHash == nil {
             return try await handleKnown(known, fileURL: fileURL, updateMetadata: updateMetadataIfKnown, context: context)
         }
 
         // Kopieren, Entpacken, Cover und Metadaten laufen im Hintergrund
         let imported = try await ComicImporter.importArchive(at: fileURL, originalFileName: originalFileName)
+
+        // Abgebrochen (z. B. OPDS-Download) – nichts mehr übernehmen
+        if Task.isCancelled {
+            try? ComicStorage.removeFiles(for: imported.id)
+            throw CancellationError()
+        }
+
+        // Während des Entpackens kann ein paralleler Import (Dateiauswahl oder
+        // OPDS) denselben Inhalt übernommen haben. Zwischen dieser Prüfung und
+        // `insert` liegt kein `await` – auf dem MainActor ist das atomar.
+        if let known = existingComic(contentHash: hash, in: context) {
+            try? ComicStorage.removeFiles(for: imported.id)
+            return .duplicate(known)
+        }
 
         let comic = Comic(imported)
         comic.contentHash = hash
@@ -128,7 +145,8 @@ enum LibraryImporter {
     ) async throws -> LibraryImportResult {
 
         guard updateMetadata,
-              let metadata = try await ComicImporter.refreshMetadata(from: fileURL, for: comic.id) else {
+              let metadata = try await ComicImporter.refreshMetadata(from: fileURL, for: comic.id),
+              metadata != comic.metadata else {
             return .duplicate(comic)
         }
 

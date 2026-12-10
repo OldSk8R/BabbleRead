@@ -239,7 +239,10 @@ struct OPDSFeedView: View {
                     selectionBar
                 }
             }
+            // Beim Zurücknavigieren erneut aufgerufen – geladene Seiten und
+            // Scrollposition sollen dann erhalten bleiben
             .task {
+                guard feed == nil else { return }
                 await loadFirstPage()
             }
     }
@@ -458,10 +461,18 @@ struct OPDSFeedView: View {
             feed = loaded
             entries = loaded.entries
             nextURL = loaded.nextURL
-        } catch is CancellationError {
+        } catch where Self.isCancellation(error) {
+            // Ansicht verlassen – kein Fehler
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// Abbruch durch Verlassen der Ansicht – Swift Concurrency oder URLSession
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
     }
 
     private func loadMore() async {
@@ -477,6 +488,8 @@ struct OPDSFeedView: View {
             let known = Set(entries.map(\.id))
             entries += page.entries.filter { !known.contains($0.id) }
             nextURL = page.nextURL == next ? nil : page.nextURL
+        } catch where Self.isCancellation(error) {
+            // Ansicht verlassen – kein Fehler
         } catch {
             loadMoreError = error.localizedDescription
         }

@@ -69,6 +69,11 @@ final class OPDSDownloadManager {
 
     @ObservationIgnored private let container: ModelContainer
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
+
+    /// Kennung des aktuellen Laufs je Auftrag. Nach Abbrechen und schnellem
+    /// Wiederholen läuft der alte Lauf noch kurz weiter – er darf dann weder
+    /// den Zustand noch den Task-Eintrag des neuen Laufs verändern.
+    @ObservationIgnored private var runTokens: [UUID: UUID] = [:]
     @ObservationIgnored private let maxConcurrent = 2
 
     init(container: ModelContainer) {
@@ -110,6 +115,7 @@ final class OPDSDownloadManager {
     func cancel(_ jobID: UUID) {
         tasks[jobID]?.cancel()
         tasks[jobID] = nil
+        runTokens[jobID] = nil
         update(jobID) { job in
             if !job.state.isFinished { job.state = .cancelled }
         }
@@ -144,28 +150,42 @@ final class OPDSDownloadManager {
             guard jobs.filter({ $0.state.isActive }).count < maxConcurrent else { break }
 
             update(job.id) { $0.state = .downloading }
+            let token = UUID()
+            runTokens[job.id] = token
             tasks[job.id] = Task { [weak self] in
-                await self?.run(job)
+                await self?.run(job, token: token)
             }
         }
     }
 
-    private func run(_ job: Job) async {
+    private func run(_ job: Job, token: UUID) async {
         let context = container.mainContext
 
+        // Zustandsänderungen nur, solange dieser Lauf der aktuelle ist
+        func update(_ change: (inout Job) -> Void) {
+            guard runTokens[job.id] == token else { return }
+            self.update(job.id, change)
+        }
+
         defer {
-            tasks[job.id] = nil
+            if runTokens[job.id] == token {
+                tasks[job.id] = nil
+                runTokens[job.id] = nil
+            }
             startNext()
         }
 
         do {
             // Bereits in der Mediathek? Dann gar nicht erst laden.
             if let known = LibraryImporter.existingComic(sourceIdentifier: job.entry.id, in: context) {
-                update(job.id) { $0.state = .alreadyInLibrary; $0.importedTitle = known.title }
+                update { $0.state = .alreadyInLibrary; $0.importedTitle = known.title }
                 return
             }
 
-            let server = try context.fetch(FetchDescriptor<OPDSServer>()).first { $0.id == job.serverID }
+            let serverID = job.serverID
+            var descriptor = FetchDescriptor<OPDSServer>(predicate: #Predicate { $0.id == serverID })
+            descriptor.fetchLimit = 1
+            let server = try context.fetch(descriptor).first
             let client = OPDSClient(catalogURL: job.catalogURL, credentials: server?.credentials)
 
             let download = try await OPDSFileDownloader.download(
@@ -175,6 +195,7 @@ final class OPDSDownloadManager {
                 // Der Manager ist MainActor-gebunden (Sendable); die Meldung
                 // wird dorthin weitergereicht
                 Task { @MainActor in
+                    guard manager.runTokens[job.id] == token else { return }
                     manager.update(job.id) { job in
                         job.receivedBytes = received
                         if let total { job.totalBytes = total }
@@ -184,10 +205,12 @@ final class OPDSDownloadManager {
 
             defer { try? FileManager.default.removeItem(at: download.fileURL) }
 
-            update(job.id) { $0.state = .verifying }
+            update { $0.state = .verifying }
             try OPDSFileDownloader.verify(download, expectedLength: job.acquisition.length)
 
-            update(job.id) { $0.state = .importing }
+            // Abbruch während Download oder Prüfung: nicht mehr importieren
+            try Task.checkCancellation()
+            update { $0.state = .importing }
 
             let fileName = download.suggestedFileName
                 ?? OPDSFileDownloader.sanitizedFileName(job.entry.title) + ".cbz"
@@ -202,7 +225,7 @@ final class OPDSDownloadManager {
 
             switch result {
             case .imported(let comic):
-                update(job.id) { $0.state = .completed; $0.importedTitle = comic.title }
+                update { $0.state = .completed; $0.importedTitle = comic.title }
                 lastImportedTitle = comic.title
                 importCount += 1
             case .metadataUpdated(let comic), .duplicate(let comic):
@@ -213,14 +236,14 @@ final class OPDSDownloadManager {
                     comic.sourceServerID = job.serverID
                     try? context.save()
                 }
-                update(job.id) { $0.state = .alreadyInLibrary; $0.importedTitle = comic.title }
+                update { $0.state = .alreadyInLibrary; $0.importedTitle = comic.title }
             }
         } catch is CancellationError {
-            update(job.id) { $0.state = .cancelled }
+            update { $0.state = .cancelled }
         } catch let error as URLError where error.code == .cancelled {
-            update(job.id) { $0.state = .cancelled }
+            update { $0.state = .cancelled }
         } catch {
-            update(job.id) { $0.state = .failed(error.localizedDescription) }
+            update { $0.state = .failed(error.localizedDescription) }
         }
     }
 
@@ -329,11 +352,17 @@ nonisolated enum OPDSFileDownloader {
 /// Brücke zwischen `URLSessionDownloadTask` (Fortschritt) und async/await
 nonisolated private final class DownloadOperation: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
 
+    /// Mindestabstand zwischen zwei Fortschrittsmeldungen. Jede Meldung
+    /// aktualisiert die Oberfläche – pro empfangenem Datenblock wäre das zu oft.
+    private static let progressInterval: Duration = .milliseconds(100)
+
     private let progress: @Sendable (Int64, Int64?) -> Void
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
     private var movedFile: URL?
     private var task: URLSessionDownloadTask?
+    private var isCancelled = false
+    private var lastProgressReport: ContinuousClock.Instant?
 
     init(progress: @escaping @Sendable (Int64, Int64?) -> Void) {
         self.progress = progress
@@ -343,6 +372,12 @@ nonisolated private final class DownloadOperation: NSObject, URLSessionDownloadD
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.withLock {
+                    // Bereits abgebrochen, bevor der Download angelegt wurde
+                    // (der Abbruch-Handler lief dann ins Leere)
+                    if isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
                     self.continuation = continuation
                     let task = session.downloadTask(with: request)
                     self.task = task
@@ -350,8 +385,23 @@ nonisolated private final class DownloadOperation: NSObject, URLSessionDownloadD
                 }
             }
         } onCancel: {
-            lock.withLock { task }?.cancel()
+            lock.withLock { () -> URLSessionDownloadTask? in
+                isCancelled = true
+                return task
+            }?.cancel()
         }
+    }
+
+    /// Zugangsdaten nicht an fremde Hosts oder unverschlüsselt weitergeben
+    /// (gleiche Regel wie `RedirectGuard` für Katalogabrufe)
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(RedirectGuard.sanitized(request, originalURL: task.originalRequest?.url))
     }
 
     func urlSession(
@@ -361,7 +411,19 @@ nonisolated private final class DownloadOperation: NSObject, URLSessionDownloadD
         totalBytesWritten: Int64,
         totalBytesExpectedToWrite: Int64
     ) {
-        progress(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
+        let now = ContinuousClock.now
+        let shouldReport = lock.withLock { () -> Bool in
+            if let last = lastProgressReport, now - last < Self.progressInterval,
+               totalBytesWritten != totalBytesExpectedToWrite {
+                return false
+            }
+            lastProgressReport = now
+            return true
+        }
+
+        if shouldReport {
+            progress(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : nil)
+        }
     }
 
     func urlSession(
@@ -369,10 +431,12 @@ nonisolated private final class DownloadOperation: NSObject, URLSessionDownloadD
         downloadTask: URLSessionDownloadTask,
         didFinishDownloadingTo location: URL
     ) {
-        // Die temporäre Datei des Systems verschwindet nach dieser Methode
+        // Die temporäre Datei des Systems verschwindet nach dieser Methode.
+        // Schlägt das Verschieben fehl, bleibt `movedFile` leer – der Abschluss
+        // meldet dann einen Schreibfehler statt einer irreführenden Größenabweichung.
         let target = FileManager.default.temporaryDirectory
             .appending(path: "opds-\(UUID().uuidString).cbz")
-        try? FileManager.default.moveItem(at: location, to: target)
+        guard (try? FileManager.default.moveItem(at: location, to: target)) != nil else { return }
         lock.withLock { movedFile = target }
     }
 

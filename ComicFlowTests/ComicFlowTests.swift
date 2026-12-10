@@ -158,7 +158,8 @@ struct LibrarySectionsTests {
 
         #expect(sections.map(\.title) == ["Weiter", "Ungelesen", "Gelesen"])
         #expect(sections[0].comics.map(\.title) == ["Gerade", "Früher", "Alt angelesen"])
-        #expect(sections[1].comics.map(\.title) == ["Ungelesen A", "Ungelesen B"])
+        // Mit Serie + Nummer bildet `apply(_:)` den Titel „Serie #Nr“
+        #expect(sections[1].comics.map(\.title) == ["A #1", "B #1"])
         #expect(sections.allSatisfy { $0.systemImage != nil })
         expectComplete(sections, comics)
     }
@@ -194,11 +195,11 @@ struct LibrarySectionsTests {
             comic("a", series: "Saga", number: "3", year: 2012, publisher: "Image", lastReadPage: 5),
             comic("b", lastReadPage: 19, lastReadDate: .now)
         ]
-        let before = comics.map { [$0.title, $0.seriesName, $0.issueNumber, $0.publisher, "\($0.lastReadPage)", $0.lastReadDate?.description] }
+        let before = comics.map { comic -> [String?] in [comic.title, comic.seriesName, comic.issueNumber, comic.publisher, "\(comic.lastReadPage)", comic.lastReadDate?.description] }
 
         _ = LibrarySections.make(comics: comics, grouping: grouping, search: "")
 
-        let after = comics.map { [$0.title, $0.seriesName, $0.issueNumber, $0.publisher, "\($0.lastReadPage)", $0.lastReadDate?.description] }
+        let after = comics.map { comic -> [String?] in [comic.title, comic.seriesName, comic.issueNumber, comic.publisher, "\(comic.lastReadPage)", comic.lastReadDate?.description] }
         #expect(before == after)
     }
 

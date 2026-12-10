@@ -151,10 +151,12 @@ nonisolated enum ComicInfoParser {
 
             func text(_ key: String) -> String? { fields[key] }
 
-            /// Toleriert „2012“, „ 2012 “, „26.0“ – nicht aber Unsinn wie „-1“ als Jahr
+            /// Toleriert „2012“, „ 2012 “, „26.0“ – nicht aber Unsinn wie „-1“ als Jahr.
+            /// Die Obergrenze verhindert einen Absturz bei `Int(Double)` (z. B. „1e300“).
             func integer(_ key: String) -> Int? {
                 guard let raw = fields[key]?.replacingOccurrences(of: ",", with: "."),
-                      let value = Double(raw), value.isFinite, value >= 0 else {
+                      let value = Double(raw), value.isFinite,
+                      value >= 0, value <= Double(Int32.max) else {
                     return nil
                 }
                 return Int(value)
@@ -205,6 +207,9 @@ nonisolated enum ComicInfoParser {
 /// Text (Rang 1), Nummern ohne Zahl (Rang 2) stehen am Ende.
 nonisolated struct IssueNumber: Sendable, Equatable {
 
+    /// Rang für Comics ganz ohne Ausgabenummer – sortiert nach allen Rängen oben
+    static let missingRank = 3
+
     let raw: String
     let rank: Int
     let value: Double?
@@ -248,15 +253,5 @@ nonisolated struct IssueNumber: Sendable, Equatable {
             return String(Int(value))
         }
         return raw
-    }
-
-    /// Sortierreihenfolge innerhalb einer Serie
-    static func < (lhs: IssueNumber, rhs: IssueNumber) -> Bool {
-        if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
-        if lhs.value != rhs.value {
-            return (lhs.value ?? .greatestFiniteMagnitude) < (rhs.value ?? .greatestFiniteMagnitude)
-        }
-        if lhs.suffix.isEmpty != rhs.suffix.isEmpty { return lhs.suffix.isEmpty }
-        return lhs.suffix.localizedStandardCompare(rhs.suffix) == .orderedAscending
     }
 }

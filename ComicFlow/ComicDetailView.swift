@@ -25,7 +25,7 @@ struct ComicDetailView: View {
 
                 section("Ausgabe", rows: [
                     ("Serie", comic.seriesName),
-                    ("Ausgabe", comic.issueNumber.map { "#\($0)" }),
+                    ("Ausgabe", comic.formattedIssue),
                     ("Band", metadata.volume.map(String.init)),
                     ("Erschienen", publicationDate),
                     ("Verlag", comic.publisher),

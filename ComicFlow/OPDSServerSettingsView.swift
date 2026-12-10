@@ -75,12 +75,14 @@ struct OPDSServerListView: View {
     }
 
     private func delete(at offsets: IndexSet) {
-        for index in offsets {
-            let server = servers[index]
-            KeychainStore.deletePassword(for: server.id)
-            modelContext.delete(server)
+        let removed = offsets.map { servers[$0] }
+        removed.forEach(modelContext.delete)
+
+        // Passwörter erst nach erfolgreichem Speichern entfernen – sonst
+        // bliebe bei einem Fehler der Server ohne sein Passwort zurück
+        if (try? modelContext.save()) != nil {
+            removed.forEach { KeychainStore.deletePassword(for: $0.id) }
         }
-        try? modelContext.save()
     }
 }
 

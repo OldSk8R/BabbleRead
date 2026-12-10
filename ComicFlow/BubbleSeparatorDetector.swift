@@ -11,7 +11,11 @@ import CoreGraphics
 /// trennen, da deren Abstand oft kaum größer ist als der Zeilenabstand.
 /// Zwischen zwei Blasen verläuft aber fast immer eine Kontur oder der
 /// Hintergrund wechselt. Genau das wird im Spalt zwischen den Zeilen geprüft.
-nonisolated struct BubbleSeparatorDetector: Sendable {
+///
+/// Lebt nur für eine Gruppierung (nicht threadsicher): Die Hintergrund-
+/// helligkeit jeder Zeile wird zwischengespeichert, da dieselbe Zeile mit
+/// vielen anderen verglichen wird.
+nonisolated final class BubbleSeparatorDetector {
 
     /// Helligkeitsunterschied (0–255), ab dem ein Pixel nicht mehr
     /// zum Hintergrund der Zeile gehört.
@@ -30,24 +34,35 @@ nonisolated struct BubbleSeparatorDetector: Sendable {
 
     private let raster: PageRaster
 
+    private struct BoxKey: Hashable {
+        let x, y, width, height: CGFloat
+        init(_ box: CGRect) {
+            (x, y, width, height) = (box.minX, box.minY, box.width, box.height)
+        }
+    }
+
+    private var backgrounds: [BoxKey: Int?] = [:]
+
     init(raster: PageRaster) {
         self.raster = raster
     }
 
-    init?(image: CGImage) {
-        guard let raster = PageRaster(image: image) else {
-            return nil
+    private func background(of box: CGRect) -> Int? {
+        let key = BoxKey(box)
+        if let cached = backgrounds[key] {
+            return cached
         }
-
-        self.init(raster: raster)
+        let value = raster.medianLuminance(in: box)
+        backgrounds[key] = value
+        return value
     }
 
     /// `first` und `second` sind normierte Vision-Koordinaten (Ursprung unten links).
     func hasSeparator(between first: CGRect, and second: CGRect) -> Bool {
 
         // Hintergrund der beiden Zeilen vergleichen
-        guard let firstBackground = raster.medianLuminance(in: first),
-              let secondBackground = raster.medianLuminance(in: second) else {
+        guard let firstBackground = background(of: first),
+              let secondBackground = background(of: second) else {
             return false
         }
 

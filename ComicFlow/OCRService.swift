@@ -1,7 +1,12 @@
+//
+//  OCRService.swift
+//  BabbleRead
+//
 
 import Foundation
 import Vision
 import CoreImage
+import CoreImage.CIFilterBuiltins
 import CoreGraphics
 import ImageIO
 
@@ -23,6 +28,15 @@ nonisolated struct OCRTextLine: Identifiable, Sendable, Codable {
     private enum CodingKeys: String, CodingKey {
         case text, boundingBox, confidence
     }
+
+    /// Lesereihenfolge: von oben nach unten, bei gleicher Höhe von links
+    /// (Vision-Koordinaten, Ursprung unten links)
+    static func readingOrder(_ lhs: OCRTextLine, _ rhs: OCRTextLine) -> Bool {
+        if lhs.boundingBox.midY != rhs.boundingBox.midY {
+            return lhs.boundingBox.midY > rhs.boundingBox.midY
+        }
+        return lhs.boundingBox.minX < rhs.boundingBox.minX
+    }
 }
 
 nonisolated struct OCRTextBlock: Identifiable, Sendable {
@@ -32,189 +46,73 @@ nonisolated struct OCRTextBlock: Identifiable, Sendable {
     let lines: [OCRTextLine]
     let boundingBox: CGRect
 
+    /// Ein Block ohne Zeilen erhält ein leeres Rechteck (`.zero`).
     init(lines: [OCRTextLine]) {
-
-        let orderedLines = lines.sorted {
-            if $0.boundingBox.midY != $1.boundingBox.midY {
-                return $0.boundingBox.midY > $1.boundingBox.midY
-            }
-
-            return $0.boundingBox.minX < $1.boundingBox.minX
-        }
+        let orderedLines = lines.sorted(by: OCRTextLine.readingOrder)
 
         self.id = UUID()
         self.lines = orderedLines
         self.text = orderedLines
-            .map { $0.text }
+            .map(\.text)
             .joined(separator: " ")
-
-        var combinedBox = orderedLines[0].boundingBox
-
-        for line in orderedLines.dropFirst() {
-            combinedBox = combinedBox.union(line.boundingBox)
+        self.boundingBox = orderedLines.dropFirst().reduce(orderedLines.first?.boundingBox ?? .zero) {
+            $0.union($1.boundingBox)
         }
-
-        self.boundingBox = combinedBox
     }
 }
 
+/// Texterkennung (Vision) und geometrische Gruppierung der erkannten Zeilen.
+nonisolated enum OCRService {
 
-nonisolated struct OCRService {
-
-    
+    private static let soundWords: Set<String> = [
+        "BOOM", "POW", "BANG", "CRASH",
+        "SMASH", "WHAM", "ZAP", "BAM",
+        "KAPOW", "WHOOSH", "THUD", "SLAM",
+        "CRACK", "SNAP", "CLANG", "CLUNK",
+        "THWACK", "SPLASH", "SMACK", "KABOOM", "CLICK", "TICK"
+    ]
 
     static func looksLikeSoundEffect(_ text: String) -> Bool {
-        let normalized = text
+        let word = text
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .uppercased()
-
-        let word = normalized
             .trimmingCharacters(in: .punctuationCharacters)
-
-        let soundWords: Set<String> = [
-            "BOOM", "POW", "BANG", "CRASH",
-            "SMASH", "WHAM", "ZAP", "BAM",
-            "KAPOW", "WHOOSH", "THUD", "SLAM",
-            "CRACK", "SNAP", "CLANG", "CLUNK",
-            "THWACK", "SPLASH", "SMACK", "KABOOM", "CLICK", "TICK"
-        ]
 
         return soundWords.contains(word)
     }
-    
-    
-    static func recognizeText(
-        in imageURL: URL
-    ) throws -> [OCRTextLine] {
 
-        // Vorhandene Bildvorbereitung verwenden
+    /// Erkennt alle Textzeilen einer Seite, sortiert in Lesereihenfolge.
+    static func recognizeText(in imageURL: URL) throws -> [OCRTextLine] {
+
         // Abbruch prüfen, bevor die teuren Schritte beginnen (z. B. wenn der
-        // Benutzer bereits weitergeblättert hat)
+        // Benutzer bereits weitergeblättert hat). Vision selbst lässt sich
+        // mitten im Lauf nicht abbrechen.
         try Task.checkCancellation()
 
         let pageImage = try prepareImage(from: imageURL)
 
         try Task.checkCancellation()
 
-        let pageSize = CGSize(
-            width: CGFloat(pageImage.width),
-            height: CGFloat(pageImage.height)
-        )
-
-        // Erster Durchlauf: ganze Seite
-        var allLines = try recognize(in: pageImage)
-
-        
-//        // Ausschnitte: jeweils 60 % der Bildbreite und -höhe
-//        let tileWidth = max(1, Int(CGFloat(pageImage.width) * 0.6))
-//        let tileHeight = max(1, Int(CGFloat(pageImage.height) * 0.6))
-//
-//        let width = pageImage.width
-//        let height = pageImage.height
-//
-//        // Vier überlappende Bildausschnitte
-//        let origins: [(Int, Int)] = [
-//            (0, 0),
-//            (width - tileWidth, 0),
-//            (0, height - tileHeight),
-//            (width - tileWidth, height - tileHeight)
-//        ]
-//
-//        for (x, y) in origins {
-//
-//            let cropRect = CGRect(
-//                x: CGFloat(x),
-//                y: CGFloat(y),
-//                width: CGFloat(tileWidth),
-//                height: CGFloat(tileHeight)
-//            )
-//
-//            guard let croppedImage = pageImage.cropping(
-//                to: cropRect
-//            ) else {
-//                continue
-//            }
-//
-//            // Ausschnitt separat analysieren
-//            let cropLines = try recognize(in: croppedImage)
-//
-//            // Positionen zurück auf die ganze Comicseite übertragen
-//            for line in cropLines {
-//
-//                let pageBox = mapToPage(
-//                    line.boundingBox,
-//                    cropRect: cropRect,
-//                    pageSize: pageSize
-//                )
-//
-//                allLines.append(
-//                    OCRTextLine(
-//                        text: line.text,
-//                        boundingBox: pageBox,
-//                        confidence: line.confidence
-//                    )
-//                )
-//            }
-//        }
-
-        // Doppelte Erkennungen entfernen
-        //let uniqueLines = removeDuplicates(allLines)
-        let uniqueLines = allLines
-        
-#if DEBUG
-for line in uniqueLines {
-    if Self.looksLikeSoundEffect(line.text) {
-        print("Möglicher Soundeffekt: \(line.text)")
-    }
-}
-#endif
-
-        
-        
-        // Von oben nach unten sortieren
-        return uniqueLines.sorted {
-            if $0.boundingBox.midY != $1.boundingBox.midY {
-                return $0.boundingBox.midY > $1.boundingBox.midY
-            }
-
-            return $0.boundingBox.minX < $1.boundingBox.minX
-        }
+        return try recognize(in: pageImage).sorted(by: OCRTextLine.readingOrder)
     }
 
-    
-    
-    // Führt einen einzelnen OCR-Durchlauf aus
-    private static func recognize(
-        in image: CGImage
-    ) throws -> [OCRTextLine] {
+    /// Führt einen einzelnen OCR-Durchlauf aus
+    private static func recognize(in image: CGImage) throws -> [OCRTextLine] {
 
         let request = VNRecognizeTextRequest()
-
         request.recognitionLevel = .accurate
         request.minimumTextHeight = 0.005
-
-        request.recognitionLanguages = [
-            "en-US",
-            "de-DE"
-        ]
-
+        request.recognitionLanguages = ["en-US", "de-DE"]
         request.usesLanguageCorrection = true
 
         // Weniger CPU/GPU-Konkurrenz mit der Darstellung (Seitenanimation).
         // Ändert nicht das Ergebnis, nur die Ressourcennutzung.
         request.preferBackgroundProcessing = true
 
-        let handler = VNImageRequestHandler(
-            cgImage: image,
-            options: [:]
-        )
-
-        try handler.perform([request])
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
 
         return (request.results ?? []).compactMap { observation in
-
-            guard let candidate =
-                observation.topCandidates(1).first else {
+            guard let candidate = observation.topCandidates(1).first else {
                 return nil
             }
 
@@ -226,8 +124,6 @@ for line in uniqueLines {
         }
     }
 
-    
-    
     /// Ein gemeinsamer Core-Image-Kontext (Apple rät davon ab, viele zu erzeugen).
     /// Niedrige GPU-Priorität: Die Bildvorbereitung darf die Animationen der
     /// Oberfläche nicht ausbremsen.
@@ -295,16 +191,11 @@ for line in uniqueLines {
     /// Seitenverhältnis aus dem Bild-Header – ohne das Bild zu dekodieren
     static func imageAspectRatio(of url: URL) -> Double? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? Double,
-              let height = properties[kCGImagePropertyPixelHeight] as? Double,
-              height > 0 else {
+              let size = PageImageIO.orientedPixelSize(of: source),
+              size.height > 0 else {
             return nil
         }
-
-        // EXIF-Ausrichtung 5–8 bedeutet: Breite und Höhe sind vertauscht
-        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
-        return orientation >= 5 ? height / width : width / height
+        return Double(size.width) / Double(size.height)
     }
 
     static func groupIntoBlocks(
@@ -415,210 +306,44 @@ for line in uniqueLines {
 
     
 
-    // Wandelt die Position eines Ausschnitts
-    // in die Koordinaten der ganzen Comicseite um
-    private static func mapToPage(
-        _ box: CGRect,
-        cropRect: CGRect,
-        pageSize: CGSize
-    ) -> CGRect {
+    /// Bereitet die Seite für Vision vor: Kontrast leicht anheben, Schrift-
+    /// konturen schärfen und kleine Seiten verdoppeln (kleine Schrift wird
+    /// so zuverlässiger erkannt). Die EXIF-Ausrichtung wird wie in der
+    /// Anzeige angewendet, damit die Markierungen an der richtigen Stelle sitzen.
+    ///
+    /// Achtung: Änderungen hier erfordern eine Erhöhung von `ocrVersion`.
+    private static func prepareImage(from url: URL) throws -> CGImage {
 
-        let minX = (
-            cropRect.minX + box.minX * cropRect.width
-        ) / pageSize.width
-
-        let maxX = (
-            cropRect.minX + box.maxX * cropRect.width
-        ) / pageSize.width
-
-        // Vision verwendet einen Ursprung unten links.
-        // Die Ausschnitte werden dagegen von oben berechnet.
-        let minY = 1 - (
-            cropRect.minY + (1 - box.minY) * cropRect.height
-        ) / pageSize.height
-
-        let maxY = 1 - (
-            cropRect.minY + (1 - box.maxY) * cropRect.height
-        ) / pageSize.height
-
-        return CGRect(
-            x: minX,
-            y: minY,
-            width: maxX - minX,
-            height: maxY - minY
-        )
-    }
-
-
-    // Doppelte Texte anhand ihres Textes
-    // und der räumlichen Überlappung entfernen
-    private static func removeDuplicates(
-        _ lines: [OCRTextLine]
-    ) -> [OCRTextLine] {
-
-        var uniqueLines: [OCRTextLine] = []
-
-        for line in lines {
-
-            let normalizedText = line.text
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
-
-            let duplicateIndex = uniqueLines.firstIndex { existing in
-
-                let existingText = existing.text
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .lowercased()
-
-                return normalizedText == existingText &&
-                    intersectionOverUnion(
-                        existing.boundingBox,
-                        line.boundingBox
-                    ) > 0.4
-            }
-
-            if let index = duplicateIndex {
-
-                // Bei doppelter Erkennung die sicherere behalten
-                if line.confidence > uniqueLines[index].confidence {
-                    uniqueLines[index] = line
-                }
-
-            } else {
-                uniqueLines.append(line)
-            }
+        guard let original = PageImageIO.orientedImage(at: url) else {
+            throw ocrError(code: 1, "Comicbild konnte nicht geladen werden.")
         }
 
-        return uniqueLines
-    }
+        let contrast = CIFilter.colorControls()
+        contrast.inputImage = CIImage(cgImage: original)
+        contrast.contrast = 1.15
+        contrast.brightness = 0
+        contrast.saturation = 1
 
+        let sharpen = CIFilter.sharpenLuminance()
+        sharpen.inputImage = contrast.outputImage
+        sharpen.sharpness = 0.35
 
-    // Berechnet die Überlappung zweier Rechtecke
-    private static func intersectionOverUnion(
-        _ first: CGRect,
-        _ second: CGRect
-    ) -> CGFloat {
-
-        let intersection = first.intersection(second)
-
-        guard !intersection.isNull, !intersection.isEmpty else {
-            return 0
+        guard var image = sharpen.outputImage else {
+            throw ocrError(code: 2, "Bildvorbereitung fehlgeschlagen.")
         }
 
-        let intersectionArea =
-            intersection.width * intersection.height
-
-        let unionArea =
-            first.width * first.height +
-            second.width * second.height -
-            intersectionArea
-
-        guard unionArea > 0 else {
-            return 0
+        if max(original.width, original.height) < 2200 {
+            image = image.transformed(by: CGAffineTransform(scaleX: 2, y: 2))
         }
 
-        return intersectionArea / unionArea
-    }
-
-    
-
-    private static func prepareImage(
-        from url: URL
-    ) throws -> CGImage {
-
-        // Originalbild laden
-        guard let source = CGImageSourceCreateWithURL(
-            url as CFURL,
-            nil
-        ),
-        let original = CGImageSourceCreateImageAtIndex(
-            source,
-            0,
-            nil
-        ) else {
-            throw NSError(
-                domain: "BabbleRead.OCR",
-                code: 1,
-                userInfo: [
-                    NSLocalizedDescriptionKey:
-                    "Comicbild konnte nicht geladen werden."
-                ]
-            )
-        }
-
-        var image = CIImage(cgImage: original)
-
-        // Kontrast verbessern
-        if let contrast = CIFilter(
-            name: "CIColorControls"
-        ) {
-            contrast.setValue(
-                image,
-                forKey: kCIInputImageKey
-            )
-
-            contrast.setValue(
-                1.15,
-                forKey: kCIInputContrastKey
-            )
-
-            contrast.setValue(
-                0.0,
-                forKey: kCIInputBrightnessKey
-            )
-
-            image = contrast.outputImage ?? image
-        }
-
-        // Schriftkonturen leicht schärfen
-        if let sharpen = CIFilter(
-            name: "CISharpenLuminance"
-        ) {
-            sharpen.setValue(
-                image,
-                forKey: kCIInputImageKey
-            )
-
-            sharpen.setValue(
-                0.35,
-                forKey: "inputSharpness"
-            )
-
-            image = sharpen.outputImage ?? image
-        }
-
-        // Kleine Bilder vergrößern
-        let largestDimension = max(
-            original.width,
-            original.height
-        )
-
-        if largestDimension < 2200 {
-            image = image.transformed(
-                by: CGAffineTransform(
-                    scaleX: 2.0,
-                    y: 2.0
-                )
-            )
-        }
-
-        // Bearbeitetes Bild erzeugen
-        let context = Self.imageContext
-
-        guard let result = context.createCGImage(
-            image,
-            from: image.extent
-        ) else {
-            throw NSError(
-                domain: "BabbleRead.OCR",
-                code: 2,
-                userInfo: [
-                    NSLocalizedDescriptionKey:
-                    "Bildvorbereitung fehlgeschlagen."
-                ]
-            )
+        guard let result = imageContext.createCGImage(image, from: image.extent) else {
+            throw ocrError(code: 2, "Bildvorbereitung fehlgeschlagen.")
         }
 
         return result
+    }
+
+    private static func ocrError(code: Int, _ message: String) -> NSError {
+        NSError(domain: "BabbleRead.OCR", code: code, userInfo: [NSLocalizedDescriptionKey: message])
     }
 }

@@ -206,11 +206,12 @@ nonisolated struct OPDSClient: Sendable {
     }
 }
 
-/// Entfernt Zugangsdaten bei Umleitungen auf einen anderen Host.
+/// Entfernt Zugangsdaten bei Umleitungen auf einen anderen Host oder
+/// von HTTPS auf unverschlüsseltes HTTP.
 nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
 
-    // Completion-Handler-Variante: Die async-Variante dieser Methode
-    // bringt den aktuellen Swift-Compiler zum Absturz.
+    // Completion-Handler-Variante: Die async-Variante dieser Methode brachte
+    // den Swift-Compiler zum Absturz (Xcode 27.2, Dezember 2026).
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -218,11 +219,22 @@ nonisolated final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendabl
         newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
+        completionHandler(Self.sanitized(request, originalURL: task.originalRequest?.url))
+    }
+
+    /// Die umgeleitete Anfrage – ohne `Authorization`, wenn das Ziel ein
+    /// anderer Host ist oder die Verbindung von HTTPS auf HTTP wechselt.
+    static func sanitized(_ request: URLRequest, originalURL: URL?) -> URLRequest {
+        guard let originalURL, let target = request.url else { return request }
+
+        let otherHost = OPDSClient.hostKey(originalURL) != OPDSClient.hostKey(target)
+        let downgraded = originalURL.scheme?.lowercased() == "https"
+            && target.scheme?.lowercased() != "https"
+
+        guard otherHost || downgraded else { return request }
+
         var redirected = request
-        if let original = task.originalRequest?.url, let target = request.url,
-           OPDSClient.hostKey(original) != OPDSClient.hostKey(target) {
-            redirected.setValue(nil, forHTTPHeaderField: "Authorization")
-        }
-        completionHandler(redirected)
+        redirected.setValue(nil, forHTTPHeaderField: "Authorization")
+        return redirected
     }
 }

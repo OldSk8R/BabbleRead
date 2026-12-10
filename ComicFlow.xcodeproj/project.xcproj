@@ -101,6 +101,9 @@
       "id": "FAA16B9D30CACA7800C74147",
       "product": "Products/ComicFlowTests.xctest",
       "product-type": "bundle.unit-test",
+      "dependencies": [
+        "ComicFlow",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
@@ -110,6 +113,7 @@
         "BUNDLE_LOADER": "$(TEST_HOST)",
         "CODE_SIGN_STYLE": "Automatic",
         "CURRENT_PROJECT_VERSION": "1",
+        "DEVELOPMENT_TEAM": "4R5Z3P3P53",
         "GENERATE_INFOPLIST_FILE": "YES",
         "IPHONEOS_DEPLOYMENT_TARGET": "27.2",
         "MACOSX_DEPLOYMENT_TARGET": "27.2",

@@ -45,7 +45,10 @@ final class TranslationService {
     @ObservationIgnored private var cache: TranslationCache
     @ObservationIgnored private var sessions: [String: TranslationSession] = [:]
     @ObservationIgnored private var pendingRequests: [(region: TextRegion, pageKey: String)] = []
-    @ObservationIgnored private var pageTask: Task<Void, Never>?
+    /// Laufende Seitenübersetzungen. Mehrere sind möglich, wenn eine Seite
+    /// erneut angefordert wird, bevor die vorherige Anfrage fertig ist –
+    /// alle müssen beim Blättern abbrechbar bleiben.
+    @ObservationIgnored private var pageTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var pageAspectRatios: [String: CGFloat] = [:]
 
     init(comicID: UUID, targetLanguage: String) {
@@ -141,26 +144,12 @@ final class TranslationService {
         cache.flush()
     }
 
-    #if DEBUG
-    /// Nur für Vorschauen und Tests: Übersetzungen ohne Translation-Framework
-    /// setzen (das im Simulator nicht verfügbar ist).
-    func setPreviewTranslations(
-        _ translations: [String: String],
-        regions: [TextRegion],
-        pageAspectRatio: CGFloat
-    ) {
-        for region in regions {
-            guard let translation = translations[region.id] else { continue }
-            states[region.id] = .translated(translation)
-            visibleRegionIDs.insert(region.id)
-            layouts[region.id] = TranslationLayoutEngine.layout(
-                for: region,
-                translation: translation,
-                pageAspectRatio: pageAspectRatio
-            )
-        }
+    /// Gespeicherte Übersetzungen wurden in den Einstellungen gelöscht –
+    /// den Speicher-Cache leeren, damit er sie nicht zurückschreibt.
+    /// Bereits eingeblendete Übersetzungen bleiben bis zum Blättern sichtbar.
+    func discardStoredTranslations() {
+        cache.discardAll()
     }
-    #endif
 
     // MARK: - Übersetzen
 
@@ -196,7 +185,7 @@ final class TranslationService {
         }
 
         if cancellable {
-            pageTask = task
+            pageTasks.append(task)
         }
     }
 
@@ -213,7 +202,9 @@ final class TranslationService {
         for (sourceIdentifier, group) in groups {
 
             guard !Task.isCancelled else {
-                resetLoading(group)
+                // Alle noch offenen Regionen freigeben, nicht nur diese Gruppe –
+                // sonst blieben sie dauerhaft auf „lädt“ und würden nie wiederholt
+                resetLoading(regions)
                 return
             }
 
@@ -350,8 +341,8 @@ final class TranslationService {
     }
 
     private func cancelPageWork() {
-        pageTask?.cancel()
-        pageTask = nil
+        pageTasks.forEach { $0.cancel() }
+        pageTasks = []
     }
 
     private func resetLoading(_ regions: [TextRegion]) {

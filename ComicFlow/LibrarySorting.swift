@@ -177,15 +177,21 @@ enum LibrarySections {
             && (lhs.issueSortSuffix ?? "") == (rhs.issueSortSuffix ?? "")
     }
 
-    /// Leere oder nur aus Leerzeichen bestehende Werte gelten als fehlend
+    /// Leere oder nur aus Leerzeichen bestehende Werte gelten als fehlend;
+    /// „Saga “ und „Saga“ landen in derselben Gruppe
     private static func nonEmpty(_ value: String?) -> String? {
-        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
             return nil
         }
-        return value
+        return trimmed
     }
 
     // MARK: - Abschnitte
+    //
+    // IDs benannter Abschnitte haben die Form „präfix:wert“, der Abschnitt für
+    // fehlende Werte „präfix-none“ – so kollidiert eine Serie namens „none“
+    // nicht mit „Ohne Serie“.
 
     /// Ein Abschnitt pro Serie, Ausgaben numerisch aufsteigend; „Ohne Serie“ am Ende
     private static func seriesSections(_ comics: [Comic]) -> [LibrarySection] {
@@ -198,7 +204,7 @@ enum LibrarySections {
 
         var sections = names.map { name in
             LibrarySection(
-                id: "series-\(name)",
+                id: "series:\(name)",
                 title: name,
                 indexLetter: AlphabetIndex.letter(for: name),
                 comics: (grouped[name] ?? []).sorted { seriesOrder($0, $1) }
@@ -234,7 +240,7 @@ enum LibrarySections {
 
         var sections = keys.map { value in
             LibrarySection(
-                id: "\(prefix)-\(value)",
+                id: "\(prefix):\(value)",
                 title: value,
                 indexLetter: indexKey(value),
                 comics: (grouped[value] ?? []).sorted { seriesOrder($0, $1) }

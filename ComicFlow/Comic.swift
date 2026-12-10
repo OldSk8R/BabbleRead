@@ -49,7 +49,7 @@ final class Comic {
     // ohne bei jedem Vergleich die Metadaten auszuwerten
     var seriesName: String?
     var issueNumber: String?
-    var issueSortRank: Int = 3
+    var issueSortRank: Int = 3  // = IssueNumber.missingRank (Literal für das SwiftData-Schema)
     var issueSortValue: Double?
     var issueSortSuffix: String?
     var publicationYear: Int?
@@ -113,7 +113,7 @@ final class Comic {
 
         seriesName = metadata?.series
         issueNumber = issue?.display
-        issueSortRank = issue?.rank ?? 3
+        issueSortRank = issue?.rank ?? IssueNumber.missingRank
         issueSortValue = issue?.value
         issueSortSuffix = issue?.suffix
         publicationYear = metadata?.year
@@ -149,7 +149,7 @@ final class Comic {
         }
 
         let trimmed = fileTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "Ohne Titel" : fileTitle
+        return trimmed.isEmpty ? "Ohne Titel" : trimmed
     }
 
     /// Klein geschrieben, ohne Akzente/Umlaut-Punkte: „Ärger“ findet „arger“ und „ärger“
@@ -172,13 +172,13 @@ extension Comic {
         ComicStorage.pageURLs(for: id)
     }
 
-    var issue: IssueNumber? {
-        metadata?.number.map(IssueNumber.init)
-    }
-
     /// Lesestatus – abgeleitet aus `lastReadPage`, wird nicht gespeichert.
     /// Ein Comic gilt als gelesen, sobald die letzte Seite erreicht wurde.
+    /// Bei einseitigen Comics genügt das Öffnen (`lastReadDate` gesetzt).
     var readingStatus: ReadingStatus {
+        if pageCount == 1 {
+            return lastReadDate == nil ? .unread : .finished
+        }
         guard lastReadPage > 0 else { return .unread }
         return lastReadPage >= pageCount - 1 ? .finished : .inProgress
     }
@@ -189,9 +189,10 @@ extension Comic {
         var parts: [String] = []
 
         if let seriesName, !title.localizedCaseInsensitiveContains(seriesName) {
-            parts.append(issueNumber.map { "\(seriesName) #\($0)" } ?? seriesName)
-        } else if let issueNumber, !title.contains(issueNumber) {
-            parts.append("#\(issueNumber)")
+            parts.append(formattedIssue.map { "\(seriesName) \($0)" } ?? seriesName)
+        } else if let issueNumber, let formattedIssue,
+                  !title.hasSuffix(" \(issueNumber)"), !title.hasSuffix("#\(issueNumber)") {
+            parts.append(formattedIssue)
         }
 
         if let publicationYear {
@@ -201,11 +202,10 @@ extension Comic {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Buchstabe für die A–Z-Sprungleiste. Umlaute und Akzente werden
-    /// auf ihren Grundbuchstaben abgebildet (DIN 5007), alles andere –
-    /// Zahlen, Sonderzeichen, leere Titel – landet unter „#“.
-    var indexLetter: String {
-        AlphabetIndex.letter(for: title)
+    /// Ausgabenummer für die Anzeige – „#“ nur bei regulären Nummern
+    /// („#26“, aber „Annual 1“), wie in `displayTitle`
+    var formattedIssue: String? {
+        issueNumber.map { issueSortRank == 0 ? "#\($0)" : $0 }
     }
 }
 

@@ -8,9 +8,9 @@ import os
 /// Seitenanalysen des geöffneten Comics.
 ///
 /// Bewusst ein eigenes Observable statt `@State` im Reader: Trifft eine
-/// Analyse ein, sollen nur die betroffene Seite und die Leistenknöpfe neu
-/// zeichnen – nicht der ganze Reader samt `TabView`, die vielleicht gerade
-/// eine Seitenanimation ausführt.
+/// Analyse ein, zeichnen nur die Views neu, die `analyses` lesen (die
+/// geladenen Seiten und die Leistenknöpfe) – nicht der ganze Reader samt
+/// `PagedReaderView`, der vielleicht gerade eine Seitenanimation ausführt.
 @Observable
 final class ReaderPageStore {
     var analyses: [URL: PageAnalysis] = [:]
@@ -236,7 +236,9 @@ struct ComicReaderView: View {
         }
 
         .sheet(isPresented: $showingSettings) {
-            SettingsView()
+            SettingsView {
+                translationService.discardStoredTranslations()
+            }
         }
 
         .sheet(isPresented: $showingPageOverview) {
@@ -335,7 +337,10 @@ struct ComicReaderView: View {
     }
 
     private func saveReadingPosition() {
-        if comic.lastReadPage != currentPage {
+        // Einseitige Comics: Seite 0 ist zugleich die letzte – das Datum
+        // markiert sie als gelesen (siehe `Comic.readingStatus`)
+        let finishedSinglePage = comic.pageCount == 1 && comic.lastReadDate == nil
+        if comic.lastReadPage != currentPage || finishedSinglePage {
             comic.lastReadPage = currentPage
             comic.lastReadDate = .now
         }
@@ -395,8 +400,10 @@ struct ComicReaderView: View {
             )
         }.value
 
-        // Eine inzwischen abgeschlossene Erkennung hat Vorrang
-        if let result, pageStore.analyses[pageURL] == nil {
+        // Eine inzwischen abgeschlossene Erkennung hat Vorrang. Ergebnisse
+        // mit veralteter Einstellung (Sprechblasen umgeschaltet) verwerfen.
+        if let result, pageStore.analyses[pageURL] == nil,
+           result.bubbleDetectionEnabled == detectBubbles {
             pageStore.analyses[pageURL] = result
         }
     }
@@ -418,7 +425,13 @@ struct ComicReaderView: View {
                 comicID: comic.id,
                 detectBubbles: detectBubbles
             )
-            pageStore.analyses[pageURL] = analysis
+
+            // Die Texterkennung lässt sich nicht mitten im Lauf abbrechen und
+            // liefert ihr Ergebnis womöglich erst nach einem Einstellungswechsel –
+            // dann gehört es nicht mehr in den aktuellen Stand
+            if analysis.bubbleDetectionEnabled == detectBubbles {
+                pageStore.analyses[pageURL] = analysis
+            }
 
             if requestedAnalysis == pageURL {
                 requestedAnalysis = nil
@@ -426,7 +439,13 @@ struct ComicReaderView: View {
         } catch is CancellationError {
             // Seite verlassen – kein Fehler
         } catch {
-            errorMessage = error.localizedDescription
+            if requestedAnalysis == pageURL {
+                requestedAnalysis = nil
+            }
+            // Nur melden, wenn der Benutzer noch auf dieser Seite ist
+            if currentPageURL == pageURL {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 

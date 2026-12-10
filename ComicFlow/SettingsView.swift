@@ -11,6 +11,14 @@ struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
 
+    /// Wird nach dem Löschen der Übersetzungen aufgerufen – der geöffnete
+    /// Reader verwirft damit seinen Speicher-Cache.
+    private let onTranslationsDeleted: (() -> Void)?
+
+    init(onTranslationsDeleted: (() -> Void)? = nil) {
+        self.onTranslationsDeleted = onTranslationsDeleted
+    }
+
     @AppStorage(AppSettings.Key.translationEnabled)
     private var translationEnabled = AppSettings.translationEnabledDefault
 
@@ -107,6 +115,7 @@ struct SettingsView: View {
                 titleVisibility: .visible
             ) {
                 Button("Löschen", role: .destructive) {
+                    onTranslationsDeleted?()
                     TranslationCache.removeAllStoredTranslations()
                     deletionMessage = "Gespeicherte Übersetzungen wurden gelöscht."
                 }

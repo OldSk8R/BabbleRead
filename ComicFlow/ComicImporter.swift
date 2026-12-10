@@ -25,7 +25,7 @@ nonisolated enum ComicImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .alreadyImported:
-            "Dieser Comic befindet sich bereits in der Bibliothek. Das Archiv enthält keine (lesbaren) Metadaten zum Aktualisieren."
+            "Dieser Comic befindet sich bereits in der Bibliothek. Das Archiv enthält keine neuen Metadaten."
         }
     }
 }
@@ -34,12 +34,21 @@ nonisolated enum ComicImportError: LocalizedError {
 ///
 ///     Application Support/ComicFlow/Library/<Comic-ID>/
 ///         cover.jpg
+///         ComicInfo.xml                 (falls im Archiv vorhanden)
 ///         pages/00001.jpg, 00002.jpg, …
+///         thumbs/00001.jpg, …           (Seitenvorschauen, bei Bedarf erzeugt)
+///         ocr/00001.json, …             (siehe `PageAnalysisStore`)
+///         translations/<sprache>.json   (siehe `TranslationCache`)
 nonisolated enum ComicStorage {
+
+    /// Ordnername aus der Zeit, als die App noch „ComicFlow“ hieß.
+    /// Darf nicht umbenannt werden – sonst findet die App die importierten
+    /// Comics bestehender Installationen nicht mehr.
+    static let legacyStorageFolderName = "ComicFlow"
 
     static var libraryRoot: URL {
         URL.applicationSupportDirectory
-            .appending(path: "ComicFlow", directoryHint: .isDirectory)
+            .appending(path: legacyStorageFolderName, directoryHint: .isDirectory)
             .appending(path: "Library", directoryHint: .isDirectory)
     }
 
@@ -119,13 +128,15 @@ nonisolated enum ComicImporter {
     /// Importiert eine CBZ-Datei abseits des Main Threads:
     /// 1. Datei in ein temporäres Verzeichnis kopieren
     /// 2. Bildseiten in den Bibliotheksordner entpacken
-    /// 3. Cover-Vorschaubild erzeugen
+    /// 3. ComicInfo.xml auswerten und ablegen
+    /// 4. Cover-Vorschaubild erzeugen
     ///
     /// Der Aufrufer muss den Security-Scoped-Zugriff auf `sourceURL`
     /// für die Dauer des Aufrufs offen halten.
-    @concurrent
+    ///
     /// - Parameter originalFileName: Name der Archivdatei, falls er vom Dateinamen
     ///   der Quelle abweicht (z. B. bei Downloads mit temporärem Namen)
+    @concurrent
     static func importArchive(
         at sourceURL: URL,
         originalFileName: String? = nil

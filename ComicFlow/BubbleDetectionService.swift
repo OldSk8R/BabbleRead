@@ -616,14 +616,7 @@ nonisolated private struct FloodFillDetector {
         }
 
         func median(_ histogram: [Int]) -> Double {
-            var accumulated = 0
-            for (value, amount) in histogram.enumerated() {
-                accumulated += amount
-                if accumulated * 2 >= count {
-                    return Double(value) / 255
-                }
-            }
-            return 1
+            PageRaster.median(ofHistogram: histogram, count: count).map { Double($0) / 255 } ?? 1
         }
 
         return RGBAColor(

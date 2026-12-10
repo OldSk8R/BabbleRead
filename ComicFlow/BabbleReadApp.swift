@@ -27,9 +27,11 @@ struct BabbleReadApp: App {
         }
         _downloadManager = State(initialValue: OPDSDownloadManager(container: container))
 
-        // Reste gelöschter Comics entfernen. Ohne lesbare Mediathek wird nichts
-        // angefasst – sonst gingen alle Comics verloren.
-        if let comics = try? container.mainContext.fetch(FetchDescriptor<Comic>()) {
+        // Reste gelöschter Comics entfernen. Ist die Mediathek unlesbar oder leer,
+        // wird nichts angefasst: Ein leerer Store bei vorhandenen Ordnern deutet
+        // auf einen neu angelegten Store hin – sonst gingen alle Comics verloren.
+        if let comics = try? container.mainContext.fetch(FetchDescriptor<Comic>()),
+           !comics.isEmpty {
             ComicStorage.removeOrphanedFolders(keeping: Set(comics.map(\.id)))
         }
     }
