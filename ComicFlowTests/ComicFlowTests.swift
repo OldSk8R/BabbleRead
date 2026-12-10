@@ -374,3 +374,155 @@ struct LibraryDeletionTests {
         #expect(fileManager.fileExists(atPath: otherFolder.path))
     }
 }
+
+// MARK: - Metadaten
+
+/// `ComicInfo.xml`-Auswertung und Ausgabenummern
+struct ComicInfoParserTests {
+
+    private func metadata(_ fields: String) -> ComicMetadata? {
+        ComicInfoParser.parse(Data("<ComicInfo>\(fields)</ComicInfo>".utf8))
+    }
+
+    @Test func parsesBasicFields() {
+        let result = metadata("<Series>Saga</Series><Number>26.0</Number><Year>2012</Year>")
+        #expect(result?.series == "Saga")
+        #expect(result?.number == "26.0")
+        #expect(result?.year == 2012)
+    }
+
+    /// Früher Absturz bei `Int(Double)` außerhalb des Wertebereichs
+    @Test func hugeNumbersAreIgnoredInsteadOfCrashing() {
+        let result = metadata("<Series>X</Series><Year>1e300</Year><PageCount>99999999999999999999</PageCount>")
+        #expect(result?.year == nil)
+        #expect(result?.pageCount == nil)
+    }
+
+    @Test func rejectsNegativeYear() {
+        #expect(metadata("<Series>X</Series><Year>-1</Year>")?.year == nil)
+    }
+
+    @Test(arguments: [
+        ("26.0", 0, 26.0, ""),
+        ("1A", 0, 1.0, "A"),
+        ("½", 0, 0.5, ""),
+        ("Annual 2", 1, 2.0, "Annual")
+    ])
+    func issueNumbers(raw: String, rank: Int, value: Double, suffix: String) {
+        let issue = IssueNumber(raw)
+        #expect(issue.rank == rank)
+        #expect(issue.value == value)
+        #expect(issue.suffix == suffix)
+    }
+
+    @Test func issueWithoutNumberRanksLast() {
+        let issue = IssueNumber("Special")
+        #expect(issue.rank == 2)
+        #expect(issue.value == nil)
+        #expect(IssueNumber.missingRank > issue.rank)
+    }
+}
+
+// MARK: - Comic-Modell
+
+@MainActor
+struct ComicModelTests {
+
+    private let container: ModelContainer
+
+    init() throws {
+        container = try ModelContainer(
+            for: Comic.self,
+            configurations: ModelConfiguration(isStoredInMemoryOnly: true)
+        )
+    }
+
+    private func comic(pages: Int, series: String? = nil, number: String? = nil) -> Comic {
+        let comic = Comic(id: UUID(), title: "Heft", originalFileName: "Heft.cbz", fileSize: 0, pageCount: pages)
+        if series != nil || number != nil {
+            var metadata = ComicMetadata()
+            metadata.series = series
+            metadata.number = number
+            comic.apply(metadata)
+        }
+        container.mainContext.insert(comic)
+        return comic
+    }
+
+    @Test func singlePageComicIsFinishedOnceOpened() {
+        let single = comic(pages: 1)
+        #expect(single.readingStatus == .unread)
+        single.lastReadDate = .now
+        #expect(single.readingStatus == .finished)
+    }
+
+    @Test func issueFormattingMatchesTitle() {
+        let regular = comic(pages: 10, series: "Saga", number: "26")
+        #expect(regular.title == "Saga #26")
+        #expect(regular.formattedIssue == "#26")
+
+        let annual = comic(pages: 10, series: "Saga", number: "Annual 1")
+        #expect(annual.title == "Saga Annual 1")
+        #expect(annual.formattedIssue == "Annual 1")
+    }
+
+    @Test func blankFileTitleFallsBack() {
+        #expect(Comic.displayTitle(metadata: nil, issue: nil, fileTitle: "   ") == "Ohne Titel")
+        #expect(Comic.displayTitle(metadata: nil, issue: nil, fileTitle: " Heft ") == "Heft")
+    }
+
+    /// Eine Serie namens „none“ darf nicht mit „Ohne Serie“ kollidieren
+    @Test func sectionIDsAreUnique() {
+        let comics = [
+            comic(pages: 10, series: "none", number: "1"),
+            comic(pages: 10)
+        ]
+        let sections = LibrarySections.make(comics: comics, grouping: .series, search: "")
+        #expect(sections.count == 2)
+        #expect(Set(sections.map(\.id)).count == 2)
+    }
+}
+
+// MARK: - OPDS
+
+struct OPDSTests {
+
+    private let base = URL(string: "https://example.com/opds")!
+
+    @Test func parsesCDATATitles() throws {
+        let xml = """
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title><![CDATA[Mein Katalog]]></title>
+          <entry>
+            <id>1</id>
+            <title><![CDATA[Saga & Co]]></title>
+            <link rel="http://opds-spec.org/acquisition" href="/get/1.cbz" type="application/vnd.comicbook+zip"/>
+          </entry>
+        </feed>
+        """
+        let feed = try OPDS1AtomParser().parse(Data(xml.utf8), baseURL: base)
+        #expect(feed.title == "Mein Katalog")
+        #expect(feed.entries.first?.title == "Saga & Co")
+    }
+
+    private func redirected(from original: String, to target: String) -> URLRequest {
+        var request = URLRequest(url: URL(string: target)!)
+        request.setValue("Basic abc", forHTTPHeaderField: "Authorization")
+        return RedirectGuard.sanitized(request, originalURL: URL(string: original))
+    }
+
+    @Test func keepsCredentialsOnSameHost() {
+        let request = redirected(from: "https://example.com/opds", to: "https://example.com/other")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Basic abc")
+    }
+
+    @Test func dropsCredentialsOnOtherHost() {
+        let request = redirected(from: "https://example.com/opds", to: "https://cdn.example.net/file.cbz")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+
+    @Test func dropsCredentialsOnHTTPSDowngrade() {
+        let request = redirected(from: "https://example.com/opds", to: "http://example.com/file.cbz")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+    }
+}
