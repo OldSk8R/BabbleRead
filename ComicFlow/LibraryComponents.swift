@@ -142,7 +142,7 @@ struct ComicGridItem: View {
 
 /// Vertikale Buchstabenleiste am rechten Rand.
 ///
-/// Gegenüber der ersten Version für die Fingerbedienung ausgelegt:
+/// Für die Fingerbedienung ausgelegt:
 /// - 44 pt breite, durchgehende Wischfläche (Apple-Empfehlung für Touch-Ziele)
 /// - nutzt die verfügbare Höhe – Buchstaben werden so groß wie möglich
 /// - der Buchstabe des sichtbaren Abschnitts ist hervorgehoben

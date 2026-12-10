@@ -90,8 +90,8 @@ struct ComicPageView: View {
 
             let loaded = await imageCache.image(for: url)
 
-            // Eine inzwischen wiederverwendete Ansicht zeigt eine andere Seite –
-            // dann das Ergebnis nicht übernehmen
+            // Seite inzwischen verworfen (Controller außerhalb des Umfelds der
+            // aktuellen Seite) – Ergebnis nicht mehr übernehmen
             guard !Task.isCancelled else { return }
 
             image = loaded

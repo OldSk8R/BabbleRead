@@ -34,6 +34,11 @@ final class OPDSDownloadManager {
             }
         }
 
+        var isFailed: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+
         var isActive: Bool {
             switch self {
             case .downloading, .verifying, .importing: true
@@ -260,7 +265,6 @@ nonisolated enum OPDSFileDownloader {
 
     struct Result: Sendable {
         let fileURL: URL
-        let statusCode: Int
         let contentType: String?
         let expectedLength: Int64?
         let suggestedFileName: String?
@@ -290,7 +294,6 @@ nonisolated enum OPDSFileDownloader {
 
             return Result(
                 fileURL: fileURL,
-                statusCode: http?.statusCode ?? 200,
                 contentType: http?.value(forHTTPHeaderField: "Content-Type"),
                 expectedLength: response.expectedContentLength > 0 ? response.expectedContentLength : nil,
                 suggestedFileName: fileName(fromContentDisposition: http?.value(forHTTPHeaderField: "Content-Disposition"))

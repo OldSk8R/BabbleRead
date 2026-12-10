@@ -54,10 +54,6 @@ nonisolated struct OPDSEntry: Identifiable, Sendable, Hashable {
     let coverURL: URL?
     let thumbnailURL: URL?
 
-    var isNavigation: Bool {
-        acquisitions.isEmpty && navigationURL != nil
-    }
-
     /// Bevorzugtes, von BabbleRead importierbares Download-Angebot
     var importableAcquisition: OPDSAcquisition? {
         acquisitions.first(where: \.isImportable)
@@ -70,38 +66,22 @@ nonisolated struct OPDSFeed: Sendable {
     let title: String
     let entries: [OPDSEntry]
     let nextURL: URL?
-    let upURL: URL?
-    let startURL: URL?
     /// Suchvorlage mit `{searchTerms}` (relativ zu `url`)
     let searchTemplate: String?
     /// OpenSearch-Beschreibung, falls keine direkte Vorlage angegeben ist
     let openSearchURL: URL?
-
-    /// Enthält mindestens einen Eintrag mit Download-Angebot
-    var isAcquisitionFeed: Bool {
-        entries.contains { !$0.acquisitions.isEmpty }
-    }
-
-    var supportsSearch: Bool {
-        searchTemplate != nil || openSearchURL != nil
-    }
 }
 
 // MARK: - Parser
-
-/// Erkennt das Format einer Katalogantwort. Erweiterungspunkt für
-/// OPDS 2.0 (JSON) – der Testserver (Calibre-Web) liefert nur OPDS 1.x.
-nonisolated protocol OPDSFeedParsing {
-    func parse(_ data: Data, baseURL: URL) throws -> OPDSFeed
-}
 
 /// OPDS 1.x (Atom/XML) mit Foundation `XMLParser`.
 ///
 /// Namespace-tolerant; alle Links werden gegen die Feed-URL aufgelöst –
 /// es werden keine Server-Pfade angenommen. Calibre-Web-Besonderheiten
 /// (Serie nur als Text „SERIES: Name [n]“, Platzhalter-Datum „101-01-01“)
-/// werden berücksichtigt.
-nonisolated struct OPDS1AtomParser: OPDSFeedParsing {
+/// werden berücksichtigt. OPDS 2.0 (JSON) wird nicht unterstützt –
+/// `OPDSClient` erkennt es am Content-Type und meldet `unsupportedVersion`.
+nonisolated struct OPDS1AtomParser {
 
     func parse(_ data: Data, baseURL: URL) throws -> OPDSFeed {
         let delegate = AtomDelegate(baseURL: baseURL)
@@ -321,8 +301,6 @@ nonisolated struct OPDS1AtomParser: OPDSFeedParsing {
                 title: feedTitle ?? "Katalog",
                 entries: entries,
                 nextURL: link("next"),
-                upURL: link("up"),
-                startURL: link("start"),
                 searchTemplate: template,
                 openSearchURL: openSearch
             )

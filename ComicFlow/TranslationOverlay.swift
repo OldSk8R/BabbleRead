@@ -41,12 +41,7 @@ struct TranslationOverlay: View {
 
     /// Normalisierte Vision-Box (Ursprung unten links) in Seitenkoordinaten
     static func viewRect(for box: CGRect, pageSize: CGSize) -> CGRect {
-        CGRect(
-            x: box.minX * pageSize.width,
-            y: (1 - box.maxY) * pageSize.height,
-            width: box.width * pageSize.width,
-            height: box.height * pageSize.height
-        )
+        box.visionRect(in: pageSize)
     }
 
     /// Tippfläche einer Region – mindestens 44 pt auf dem Bildschirm

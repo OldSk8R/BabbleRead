@@ -15,7 +15,7 @@ nonisolated struct ArchiveContents: Sendable {
     let comicInfoData: Data?
 }
 
-nonisolated struct ComicArchiveManager {
+nonisolated enum ComicArchiveManager {
 
     /// Größere „ComicInfo.xml“-Dateien sind keine echten Metadaten
     private static let maxComicInfoSize: UInt64 = 1_048_576
@@ -34,22 +34,14 @@ nonisolated struct ComicArchiveManager {
 
         let archive = try openArchive(at: archiveURL)
 
-        // Unterstützte Bildformate
-        let imageExtensions = [
-            "jpg", "jpeg", "png", "webp", "gif"
-        ]
+        let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "webp", "gif"]
 
-        // Bilddateien finden und sortieren.
-        // macOS-Metadaten (__MACOSX/, ._Datei.jpg) sind keine Seiten.
+        // Bilddateien finden und in Lesereihenfolge bringen
         let imageEntries = archive
             .filter { entry in
-                let entryURL = URL(fileURLWithPath: entry.path)
-
-                return entry.type == .file &&
-                    !entry.path.contains("__MACOSX") &&
-                    !entryURL.lastPathComponent.hasPrefix(".") &&
+                isRegularFile(entry) &&
                     imageExtensions.contains(
-                        entryURL.pathExtension.lowercased()
+                        URL(fileURLWithPath: entry.path).pathExtension.lowercased()
                     )
             }
             .sorted {
@@ -59,7 +51,8 @@ nonisolated struct ComicArchiveManager {
 
         var extractedPages: [URL] = []
 
-        // Bilder entpacken
+        // Fortlaufend benannt (00001.jpg …) – unabhängig von Pfaden im Archiv,
+        // damit kein Eintrag außerhalb des Zielordners landen kann
         for (index, entry) in imageEntries.enumerated() {
 
             let ext = URL(fileURLWithPath: entry.path)
@@ -71,10 +64,7 @@ nonisolated struct ComicArchiveManager {
                 )
                 .appendingPathExtension(ext)
 
-            try archive.extract(
-                entry,
-                to: destination
-            )
+            _ = try archive.extract(entry, to: destination)
 
             extractedPages.append(destination)
         }
@@ -105,7 +95,9 @@ nonisolated struct ComicArchiveManager {
     // MARK: - Hilfsfunktionen
 
     private static func openArchive(at url: URL) throws -> Archive {
-        guard let archive = Archive(url: url, accessMode: .read) else {
+        do {
+            return try Archive(url: url, accessMode: .read)
+        } catch {
             throw NSError(
                 domain: "BabbleRead",
                 code: 1,
@@ -115,7 +107,14 @@ nonisolated struct ComicArchiveManager {
                 ]
             )
         }
-        return archive
+    }
+
+    /// Echte Datei – keine Ordner, Links oder macOS-Metadaten
+    /// (`__MACOSX/`, `._Datei.jpg`)
+    private static func isRegularFile(_ entry: Entry) -> Bool {
+        entry.type == .file &&
+            !entry.path.contains("__MACOSX") &&
+            !URL(fileURLWithPath: entry.path).lastPathComponent.hasPrefix(".")
     }
 
     /// Sucht `ComicInfo.xml` an beliebiger Stelle im Archiv (Groß-/Kleinschreibung
@@ -126,11 +125,8 @@ nonisolated struct ComicArchiveManager {
 
         let candidate = archive
             .filter { entry in
-                let name = URL(fileURLWithPath: entry.path).lastPathComponent
-                return entry.type == .file &&
-                    !entry.path.contains("__MACOSX") &&
-                    !name.hasPrefix(".") &&
-                    name.lowercased() == "comicinfo.xml" &&
+                isRegularFile(entry) &&
+                    URL(fileURLWithPath: entry.path).lastPathComponent.lowercased() == "comicinfo.xml" &&
                     entry.uncompressedSize <= maxComicInfoSize
             }
             .min { $0.path.split(separator: "/").count < $1.path.split(separator: "/").count }

@@ -44,6 +44,11 @@ final class OPDSServer {
         return OPDSCredentials(username: username, password: KeychainStore.password(for: id) ?? "")
     }
 
+    /// Client mit den Zugangsdaten dieses Servers
+    func makeClient(catalogURL: URL) -> OPDSClient {
+        OPDSClient(catalogURL: catalogURL, credentials: credentials)
+    }
+
     /// Ergänzt ein fehlendes Schema (`http://`) und entfernt Leerzeichen.
     /// Gibt nur URLs mit Host und http/https-Schema zurück.
     static func normalizedURL(from text: String) -> URL? {

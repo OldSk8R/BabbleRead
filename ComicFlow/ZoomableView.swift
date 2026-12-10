@@ -18,15 +18,15 @@ final class ZoomState {
 ///
 /// SwiftUI bietet keinen zoombaren ScrollView. Deshalb wird der Inhalt in
 /// eine `UIScrollView` eingebettet – wie in der Fotos-App. Ohne Zoom ist die
-/// Scroll View nicht verschiebbar, sodass Wischgesten an die umgebende
-/// `TabView` weitergehen und das Blättern normal funktioniert.
+/// Scroll View nicht verschiebbar, sodass Wischgesten an den umgebenden
+/// `PagedReaderView` weitergehen und das Blättern normal funktioniert.
 struct ZoomableView<Content: View>: UIViewRepresentable {
 
     /// Seitenverhältnis des Inhalts (z. B. Bildgröße). Der Inhalt wird
     /// im verfügbaren Platz eingepasst und zentriert.
     let contentSize: CGSize
 
-    /// Inaktive Seiten (nicht sichtbar in der TabView) werden zurückgesetzt.
+    /// Inaktive Seiten (gerade nicht angezeigt) werden zurückgesetzt.
     let isActive: Bool
 
     /// Optional: erhält den aktuellen Zoomfaktor

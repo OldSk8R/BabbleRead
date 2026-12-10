@@ -91,8 +91,8 @@ nonisolated enum OPDSError: LocalizedError, Equatable {
 /// Netzwerkzugriff auf einen OPDS-Server.
 ///
 /// - Zugangsdaten (HTTP Basic) werden nur an den Host des Katalogs gesendet –
-///   bei Umleitungen auf andere Hosts werden sie entfernt.
-/// - Alle Zugriffe sind asynchron; nichts blockiert den Main Thread.
+///   bei Umleitungen auf andere Hosts oder von HTTPS auf HTTP werden sie entfernt.
+/// - Netzwerkzugriffe sind asynchron; das Feed-Parsing läuft im Hintergrund.
 nonisolated struct OPDSClient: Sendable {
 
     let credentials: OPDSCredentials?

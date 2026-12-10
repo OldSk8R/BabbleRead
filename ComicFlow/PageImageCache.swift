@@ -52,7 +52,7 @@ final class PageImageCache {
     }
 
     /// Liefert die Seite aus dem Cache oder dekodiert sie im Hintergrund.
-    func image(for url: URL, priority: TaskPriority = .userInitiated) async -> UIImage? {
+    func image(for url: URL) async -> UIImage? {
 
         if let cached = cachedImage(for: url) {
             return cached
@@ -72,7 +72,7 @@ final class PageImageCache {
             }
         }
 
-        return await startLoading(url, priority: priority, isPrefetch: false).value
+        return await startLoading(url, priority: .userInitiated, isPrefetch: false).value
     }
 
     /// Bereitet die Nachbarn der aktuellen Seite vor:

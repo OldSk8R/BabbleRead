@@ -101,12 +101,7 @@ nonisolated enum TranslationLayoutEngine {
     ) -> PointLayout {
 
         func viewRect(_ box: CGRect) -> CGRect {
-            CGRect(
-                x: box.minX * pageSize.width,
-                y: (1 - box.maxY) * pageSize.height,
-                width: box.width * pageSize.width,
-                height: box.height * pageSize.height
-            )
+            box.visionRect(in: pageSize)
         }
 
         let textRect = viewRect(region.boundingBox)

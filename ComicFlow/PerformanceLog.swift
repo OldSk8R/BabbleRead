@@ -11,11 +11,11 @@ import QuartzCore
 ///
 /// In Instruments mit dem Template „Time Profiler“ oder „Animation Hitches“
 /// erscheinen die Intervalle unter „Points of Interest“:
-/// - `PageDecode` – Laden + Dekodieren einer Seite (Metadaten: cold/warm, Priorität)
+/// - `PageDecode` – Laden + Dekodieren einer Seite (Metadaten: prefetch/on-demand)
 /// - `PageAnalysis` – Texterkennung inkl. Sprechblasen (läuft im Hintergrund)
 /// - `AnalysisLoad` – Laden einer gespeicherten Analyse
 /// - `TranslationLayout` – Schriftgrößen-Berechnung einer Übersetzung
-/// - Ereignis `PageSettled` – Seitenwechsel abgeschlossen
+/// - Ereignis `PageSettled` – Seitenwechsel abgeschlossen (cold/warm: Seite war (nicht) im Cache)
 /// - Ereignis `Hitch` – (nur DEBUG) ein Frame hat deutlich zu lange gedauert
 nonisolated enum PerformanceLog {
 

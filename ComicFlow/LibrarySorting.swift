@@ -88,7 +88,7 @@ enum LibrarySections {
                 prefix: "year",
                 key: { $0.publicationYear.map(String.init) },
                 missing: unknownYearTitle,
-                indexKey: decade,
+                indexKey: { decade($0) },
                 keyOrder: { $0.localizedStandardCompare($1) == .orderedDescending }
             )
 
@@ -267,9 +267,9 @@ enum LibrarySections {
         let grouped = Dictionary(grouping: comics, by: \.readingStatus)
 
         let groups: [(ReadingStatus, String, String, String, (Comic, Comic) -> Bool)] = [
-            (.inProgress, "status-inProgress", "Weiter", "book", recentlyReadOrder),
-            (.unread, "status-unread", "Ungelesen", "circle", seriesOrder),
-            (.finished, "status-finished", "Gelesen", "checkmark.circle", seriesOrder)
+            (.inProgress, "status-inProgress", "Weiter", "book", { recentlyReadOrder($0, $1) }),
+            (.unread, "status-unread", "Ungelesen", "circle", { seriesOrder($0, $1) }),
+            (.finished, "status-finished", "Gelesen", "checkmark.circle", { seriesOrder($0, $1) })
         ]
 
         return groups.compactMap { status, id, title, symbol, order in

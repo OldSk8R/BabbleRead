@@ -1,3 +1,7 @@
+//
+//  ComicReaderView.swift
+//  BabbleRead
+//
 
 import SwiftUI
 import SwiftData
@@ -375,11 +379,7 @@ struct ComicReaderView: View {
 
         // „Seite übersetzen“ bleibt beim Blättern aktiv
         if translationService.isPageModeActive, let analysis = pageStore.analyses[pageURL] {
-            translationService.showPage(
-                analysis.regions,
-                pageKey: Self.pageKey(for: pageURL),
-                pageAspectRatio: CGFloat(analysis.imageAspectRatio ?? 0.65)
-            )
+            showTranslations(of: analysis, pageURL: pageURL)
         }
     }
 
@@ -462,17 +462,21 @@ struct ComicReaderView: View {
         guard let pageURL = currentPageURL else { return }
 
         if let analysis = pageStore.analyses[pageURL] {
-            translationService.showPage(
-                analysis.regions,
-                pageKey: Self.pageKey(for: pageURL),
-                pageAspectRatio: CGFloat(analysis.imageAspectRatio ?? 0.65)
-            )
+            showTranslations(of: analysis, pageURL: pageURL)
         } else {
             // Seite noch nicht analysiert: Seitenmodus vormerken – die
             // Seitenvorbereitung erkennt den Text und übersetzt danach
             translationService.activatePageMode()
             requestedAnalysis = pageURL
         }
+    }
+
+    private func showTranslations(of analysis: PageAnalysis, pageURL: URL) {
+        translationService.showPage(
+            analysis.regions,
+            pageKey: Self.pageKey(for: pageURL),
+            pageAspectRatio: analysis.pageAspectRatio
+        )
     }
 
     /// Seitenschlüssel für den Übersetzungsspeicher (z. B. „00003“)

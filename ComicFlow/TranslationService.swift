@@ -309,7 +309,7 @@ final class TranslationService {
 
         states[region.id] = .translated(translation)
 
-        let aspectRatio = pageAspectRatios[pageKey] ?? 0.65
+        let aspectRatio = pageAspectRatios[pageKey] ?? PageAnalysis.fallbackAspectRatio
         let language = targetLanguage
 
         Task { [weak self] in

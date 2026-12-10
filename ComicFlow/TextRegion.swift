@@ -151,4 +151,25 @@ nonisolated struct PageAnalysis: Sendable, Codable {
     /// Breite / Höhe der Seite – für die Platzierung von Übersetzungen.
     /// Bei älteren gespeicherten Analysen fehlt der Wert (siehe `PageAnalysisStore`).
     var imageAspectRatio: Double? = nil
+
+    /// Annahme für Seiten ohne bekanntes Seitenverhältnis (typisches Comicformat)
+    static let fallbackAspectRatio: CGFloat = 0.65
+
+    var pageAspectRatio: CGFloat {
+        imageAspectRatio.map { CGFloat($0) } ?? Self.fallbackAspectRatio
+    }
+}
+
+nonisolated extension CGRect {
+
+    /// Normierte Vision-Box (Ursprung unten links) → Seitenkoordinaten
+    /// (Ursprung oben links) in `size`
+    func visionRect(in size: CGSize) -> CGRect {
+        CGRect(
+            x: minX * size.width,
+            y: (1 - maxY) * size.height,
+            width: width * size.width,
+            height: height * size.height
+        )
+    }
 }

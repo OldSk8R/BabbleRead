@@ -456,7 +456,7 @@ struct OPDSFeedView: View {
     private func makeClient() -> OPDSClient? {
         if let client { return client }
         guard let catalogURL = server.catalogURL else { return nil }
-        let client = OPDSClient(catalogURL: catalogURL, credentials: server.credentials)
+        let client = server.makeClient(catalogURL: catalogURL)
         self.client = client
         return client
     }
@@ -583,7 +583,7 @@ struct OPDSEntryCell: View {
 
     @ViewBuilder
     private var status: some View {
-        if let job, !job.state.isFinished || job.state == .completed || isFailed(job) {
+        if let job, !job.state.isFinished || job.state == .completed || job.state.isFailed {
             OPDSJobStatusView(job: job, compact: true)
         } else if isInLibrary {
             Text("In der Mediathek")
@@ -598,11 +598,6 @@ struct OPDSEntryCell: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private func isFailed(_ job: OPDSDownloadManager.Job) -> Bool {
-        if case .failed = job.state { return true }
-        return false
     }
 }
 
@@ -780,7 +775,7 @@ struct OPDSEntryDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if client == nil, let catalogURL = server.catalogURL {
-                client = OPDSClient(catalogURL: catalogURL, credentials: server.credentials)
+                client = server.makeClient(catalogURL: catalogURL)
             }
         }
     }
@@ -922,7 +917,7 @@ struct OPDSDownloadsView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Abbrechen")
-                            } else if job.state == .cancelled || isFailed(job) {
+                            } else if job.state == .cancelled || job.state.isFailed {
                                 Button {
                                     downloads.retry(job.id)
                                 } label: {
@@ -958,10 +953,5 @@ struct OPDSDownloadsView: View {
                 }
             }
         }
-    }
-
-    private func isFailed(_ job: OPDSDownloadManager.Job) -> Bool {
-        if case .failed = job.state { return true }
-        return false
     }
 }
