@@ -1,12 +1,12 @@
 //
-//  ComicFlowTests.swift
-//  ComicFlowTests
+//  BabbleReadTests.swift
+//  BabbleReadTests
 //
 
 import Foundation
 import SwiftData
 import Testing
-@testable import ComicFlow
+@testable import BabbleRead
 
 /// Gruppierung und Sortierung der Bibliothek (`LibrarySections`)
 @MainActor

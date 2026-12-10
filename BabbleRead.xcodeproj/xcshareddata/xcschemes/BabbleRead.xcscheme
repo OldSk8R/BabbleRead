@@ -15,9 +15,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "FAE8AB0630A4DBC10013F0D2"
-               BuildableName = "ComicFlow.app"
-               BlueprintName = "ComicFlow"
-               ReferencedContainer = "container:ComicFlow.xcodeproj">
+               BuildableName = "BabbleRead.app"
+               BlueprintName = "BabbleRead"
+               ReferencedContainer = "container:BabbleRead.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -34,9 +34,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "FAA16B9D30CACA7800C74147"
-               BuildableName = "ComicFlowTests.xctest"
-               BlueprintName = "ComicFlowTests"
-               ReferencedContainer = "container:ComicFlow.xcodeproj">
+               BuildableName = "BabbleReadTests.xctest"
+               BlueprintName = "BabbleReadTests"
+               ReferencedContainer = "container:BabbleRead.xcodeproj">
             </BuildableReference>
          </TestableReference>
       </Testables>
@@ -56,9 +56,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "FAE8AB0630A4DBC10013F0D2"
-            BuildableName = "ComicFlow.app"
-            BlueprintName = "ComicFlow"
-            ReferencedContainer = "container:ComicFlow.xcodeproj">
+            BuildableName = "BabbleRead.app"
+            BlueprintName = "BabbleRead"
+            ReferencedContainer = "container:BabbleRead.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>
@@ -73,9 +73,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "FAE8AB0630A4DBC10013F0D2"
-            BuildableName = "ComicFlow.app"
-            BlueprintName = "ComicFlow"
-            ReferencedContainer = "container:ComicFlow.xcodeproj">
+            BuildableName = "BabbleRead.app"
+            BlueprintName = "BabbleRead"
+            ReferencedContainer = "container:BabbleRead.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </ProfileAction>

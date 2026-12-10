@@ -22,34 +22,35 @@
   "files": [
     {
       "kind": "folder",
-      "path": "ComicFlow",
+      "path": "BabbleRead",
       "target-membership": [
-        "ComicFlow",
+        "BabbleRead",
       ],
       "membership-exceptions": [
         {
-          "target": "ComicFlow",
+          "target": "BabbleRead",
           "exclusions": [
+            "Anweisungen.md",
             "Info.plist",
           ],
         },
       ],
     },
-    { "kind": "folder", "path": "ComicFlowTests", "target-membership": [ "ComicFlowTests" ] },
+    { "kind": "folder", "path": "BabbleReadTests", "target-membership": [ "BabbleReadTests" ] },
     {
       "kind": "group",
       "name": "Products",
       "children": [
-        { "path": "<PRODUCTS>/ComicFlow.app", "id": "FAE8AB0730A4DBC10013F0D2", "type": "wrapper.application", "index": false },
-        { "path": "<PRODUCTS>/ComicFlowTests.xctest", "id": "FAA16B9E30CACA7800C74147", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/BabbleRead.app", "id": "FAE8AB0730A4DBC10013F0D2", "type": "wrapper.application", "index": false },
+        { "path": "<PRODUCTS>/BabbleReadTests.xctest", "id": "FAA16B9E30CACA7800C74147", "type": "wrapper.cfbundle", "index": false },
       ],
     },
   ],
   "targets": [
     {
-      "name": "ComicFlow",
+      "name": "BabbleRead",
       "id": "FAE8AB0630A4DBC10013F0D2",
-      "product": "Products/ComicFlow.app",
+      "product": "Products/BabbleRead.app",
       "product-type": "application",
       "build-phases": [
         "compile-sources",
@@ -72,7 +73,7 @@
         "DEVELOPMENT_TEAM": "4R5Z3P3P53",
         "ENABLE_PREVIEWS": "YES",
         "GENERATE_INFOPLIST_FILE": "YES",
-        "INFOPLIST_FILE": "ComicFlow/Info.plist",
+        "INFOPLIST_FILE": "BabbleRead/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "BabbleRead",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.books",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "BabbleRead verbindet sich mit Comic-Servern (OPDS) in deinem Heimnetz, um Comics zu durchsuchen und herunterzuladen.",
@@ -97,12 +98,12 @@
         "TARGETED_DEVICE_FAMILY": "1,2",
       },
     }, {
-      "name": "ComicFlowTests",
+      "name": "BabbleReadTests",
       "id": "FAA16B9D30CACA7800C74147",
-      "product": "Products/ComicFlowTests.xctest",
+      "product": "Products/BabbleReadTests.xctest",
       "product-type": "bundle.unit-test",
       "dependencies": [
-        "ComicFlow",
+        "BabbleRead",
       ],
       "build-phases": [
         "compile-sources",
@@ -118,7 +119,7 @@
         "IPHONEOS_DEPLOYMENT_TARGET": "27.2",
         "MACOSX_DEPLOYMENT_TARGET": "27.2",
         "MARKETING_VERSION": "1.0",
-        "PRODUCT_BUNDLE_IDENTIFIER": "com.yourcompany.ComicFlowTests",
+        "PRODUCT_BUNDLE_IDENTIFIER": "alex.hauth.BabbleReadTests",
         "PRODUCT_NAME": "$(TARGET_NAME)",
         "SDKROOT": "iphoneos",
         "STRING_CATALOG_GENERATE_SYMBOLS": "NO",
@@ -128,7 +129,7 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "5.0",
         "TARGETED_DEVICE_FAMILY": "1,2,7",
-        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/ComicFlow.app/ComicFlow",
+        "TEST_HOST": "$(BUILT_PRODUCTS_DIR)/BabbleRead.app/BabbleRead",
         "XROS_DEPLOYMENT_TARGET": "27.2",
       },
     },
