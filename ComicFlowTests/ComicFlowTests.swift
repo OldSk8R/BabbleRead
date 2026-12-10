@@ -66,8 +66,8 @@ struct LibrarySectionsTests {
     // MARK: - Serie
 
     @Test func seriesSortsIssuesNumericallyAscending() {
-        let comics = ["10", "2", "Annual 1", "1.5", "26", "1", "9"].map {
-            comic("saga \($0)", series: "Saga", number: $0)
+        let comics = ["10", "2", "Annual 1", "1.5", "26", "1", "9"].map { (number: String) in
+            comic("saga \(number)", series: "Saga", number: number)
         }
 
         let sections = LibrarySections.make(comics: comics, grouping: .series, search: "")
