@@ -92,6 +92,75 @@ struct LibrarySectionsTests {
         expectComplete(sections, comics)
     }
 
+    // MARK: - Alphabetische Kategorie („#“)
+
+    @Test(arguments: [
+        ("Asterix", "A"),
+        ("batman", "B"),
+        ("  Saga", "S"),
+        ("Élan", "E"),
+        ("10 Years To Death", "#"),
+        ("1984", "#"),
+        ("(Untitled)", "#"),
+        ("!Mayday", "#"),
+        ("", "#")
+    ])
+    func alphabetIndexCategorizes(title: String, letter: String) {
+        #expect(AlphabetIndex.letter(for: title) == letter)
+    }
+
+    @Test func alphabetCompareSortsSymbolsLast() {
+        let titles = ["1984", "Batman", "10 Years To Death", "asterix", "2 Guns", "#Hashtag"]
+        let sorted = titles.sorted { AlphabetIndex.compare($0, $1) == .orderedAscending }
+
+        #expect(Array(sorted.prefix(2)) == ["asterix", "Batman"])
+        #expect(Set(sorted.suffix(4)) == ["1984", "10 Years To Death", "2 Guns", "#Hashtag"])
+        // Innerhalb von „#“ numerisch: 2 < 10 < 1984
+        let numeric = sorted.filter { $0.first?.isNumber == true }
+        #expect(numeric == ["2 Guns", "10 Years To Death", "1984"])
+    }
+
+    @Test func seriesWithDigitsSortLastAndAnchorMatches() {
+        let comics = [
+            comic("a", series: "10 Years To Death", number: "1"),
+            comic("b", series: "Asterix", number: "1"),
+            comic("c", series: "1984", number: "1"),
+            comic("d", series: "Batman", number: "1"),
+            comic("Watchmen")
+        ]
+
+        let sections = LibrarySections.make(comics: comics, grouping: .series, search: "")
+
+        #expect(sections.map(\.title) == [
+            "Asterix", "Batman", "10 Years To Death", "1984", LibrarySections.noSeriesTitle
+        ])
+        #expect(sections.map(\.indexLetter) == ["A", "B", "#", "#", nil])
+        #expect(LibrarySections.indexAnchors(for: sections)["#"] == "series:10 Years To Death")
+        expectComplete(sections, comics)
+    }
+
+    @Test func noSeriesTitlesSortSymbolsLast() {
+        let comics = [comic("1984"), comic("Watchmen"), comic("Asterix")]
+
+        let sections = LibrarySections.make(comics: comics, grouping: .series, search: "")
+
+        #expect(sections.last?.comics.map(\.title) == ["Asterix", "Watchmen", "1984"])
+    }
+
+    @Test func publisherWithDigitsSortsLast() {
+        let comics = [
+            comic("a", publisher: "2000 AD"),
+            comic("b", publisher: "Image"),
+            comic("c", publisher: "DC"),
+            comic("d")
+        ]
+
+        let sections = LibrarySections.make(comics: comics, grouping: .publisher, search: "")
+
+        #expect(sections.map(\.title) == ["DC", "Image", "2000 AD", LibrarySections.unknownPublisherTitle])
+        #expect(sections.map(\.indexLetter) == ["D", "I", "#", nil])
+    }
+
     @Test func seriesIsDefaultGrouping() {
         #expect(LibraryGrouping.allCases.first == .series)
         #expect(LibraryGrouping.allCases == [.series, .publisher, .year, .readingStatus])

@@ -238,4 +238,22 @@ enum AlphabetIndex {
 
         return String(first)
     }
+
+    /// Alphabetischer Vergleich passend zur Sprungleiste: zuerst nach
+    /// Kategorie (A–Z, „#“ zuletzt), innerhalb einer Kategorie natürlich
+    /// sortiert („2“ vor „10“, ohne Groß-/Kleinschreibung). So stehen Titel
+    /// mit Ziffern oder Sonderzeichen am Anfang dort, wo „#“ hinspringt.
+    static func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+        let lhsRank = rank(of: letter(for: lhs))
+        let rhsRank = rank(of: letter(for: rhs))
+        if lhsRank != rhsRank {
+            return lhsRank < rhsRank ? .orderedAscending : .orderedDescending
+        }
+        return lhs.trimmingCharacters(in: .whitespacesAndNewlines)
+            .localizedStandardCompare(rhs.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func rank(of entry: String) -> Int {
+        allEntries.firstIndex(of: entry) ?? allEntries.count
+    }
 }

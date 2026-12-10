@@ -78,7 +78,7 @@ enum LibrarySections {
                 key: { $0.publisher },
                 missing: unknownPublisherTitle,
                 indexKey: { AlphabetIndex.letter(for: $0) },
-                keyOrder: { $0.localizedStandardCompare($1) == .orderedAscending }
+                keyOrder: { AlphabetIndex.compare($0, $1) == .orderedAscending }
             )
 
         case .year:
@@ -117,7 +117,7 @@ enum LibrarySections {
     // MARK: - Reihenfolgen
 
     static func titleOrder(_ lhs: Comic, _ rhs: Comic) -> Bool {
-        lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        AlphabetIndex.compare(lhs.title, rhs.title) == .orderedAscending
     }
 
     /// Comics ohne Serie werden wie eine eigene „Serie“ ihres Titels behandelt
@@ -125,10 +125,10 @@ enum LibrarySections {
         nonEmpty(comic.seriesName) ?? comic.title
     }
 
-    /// Serie A–Z, darin numerisch aufsteigend nach Ausgabe, bei Gleichstand nach Titel
+    /// Serie A–Z (Ziffern und Sonderzeichen als „#“ danach), darin numerisch aufsteigend nach Ausgabe, bei Gleichstand nach Titel
     static func seriesOrder(_ lhs: Comic, _ rhs: Comic) -> Bool {
 
-        let series = seriesKey(lhs).localizedStandardCompare(seriesKey(rhs))
+        let series = AlphabetIndex.compare(seriesKey(lhs), seriesKey(rhs))
         if series != .orderedSame {
             return series == .orderedAscending
         }
@@ -200,7 +200,7 @@ enum LibrarySections {
 
         let names = grouped.keys
             .filter { !$0.isEmpty }
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            .sorted { AlphabetIndex.compare($0, $1) == .orderedAscending }
 
         var sections = names.map { name in
             LibrarySection(
