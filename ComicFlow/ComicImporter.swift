@@ -5,8 +5,6 @@
 
 import Foundation
 import CryptoKit
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Ergebnis eines erfolgreichen Imports – wird anschließend auf dem
 /// MainActor in ein `Comic`-Modell übernommen.
@@ -255,33 +253,8 @@ nonisolated enum ComicImporter {
     /// Erzeugt ein verkleinertes JPEG der ersten Seite, damit die
     /// Bibliothek nicht die Seiten in voller Auflösung laden muss.
     private static func createCover(from pageURL: URL, to coverURL: URL) throws {
-
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 600
-        ]
-
-        guard let source = CGImageSourceCreateWithURL(pageURL as CFURL, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(
-                source, 0, options as CFDictionary
-              ),
-              let destination = CGImageDestinationCreateWithURL(
-                coverURL as CFURL,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-              ) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-
-        CGImageDestinationAddImage(
-            destination,
-            thumbnail,
-            [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary
-        )
-
-        guard CGImageDestinationFinalize(destination) else {
+        guard let thumbnail = PageImageIO.orientedImage(at: pageURL, maxPixelSize: 600),
+              PageImageIO.writeJPEG(thumbnail, to: coverURL, quality: 0.85) else {
             throw CocoaError(.fileWriteUnknown)
         }
     }

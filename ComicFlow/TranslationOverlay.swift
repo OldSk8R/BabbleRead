@@ -111,9 +111,25 @@ private struct RegionOverlay: View {
                     .allowsHitTesting(false)
             }
 
-            tapArea(bounds)
+            // Beide lesen den Zoomfaktor in eigenen Views: Beim Pinch-Zoom
+            // ändert er sich jedes Frame, und nur sie hängen davon ab
+            RegionTapArea(
+                bounds: bounds,
+                zoomState: zoomState,
+                accessibilityText: accessibilityText,
+                isVisible: isVisible,
+                onTap: onTap,
+                onShowDetails: onShowDetails
+            )
 
-            indicator(bounds)
+            RegionIndicator(
+                bounds: bounds,
+                zoomState: zoomState,
+                state: state,
+                isVisible: isVisible,
+                isWaitingForTranslation: isWaitingForTranslation,
+                markerStyle: markerStyle
+            )
         }
         .animation(.easeInOut(duration: 0.2), value: isVisible)
         .animation(.easeInOut(duration: 0.2), value: state)
@@ -129,12 +145,29 @@ private struct RegionOverlay: View {
         }
     }
 
-    /// Unsichtbare Tippfläche – mindestens 44 pt auf dem Bildschirm
-    private func tapArea(_ bounds: CGRect) -> some View {
+    private var accessibilityText: String {
+        if isVisible, case .translated(let translation) = state, layout != nil {
+            return translation
+        }
+        return region.text
+    }
+}
+
+/// Unsichtbare Tippfläche – mindestens 44 pt auf dem Bildschirm
+private struct RegionTapArea: View {
+
+    let bounds: CGRect
+    let zoomState: ZoomState
+    let accessibilityText: String
+    let isVisible: Bool
+    let onTap: () -> Void
+    let onShowDetails: () -> Void
+
+    var body: some View {
 
         let area = TranslationOverlay.tapRect(for: bounds, zoomScale: zoomState.scale)
 
-        return Color.clear
+        Color.clear
             .contentShape(.rect)
             .frame(width: area.width, height: area.height)
             .offset(x: area.minX, y: area.minY)
@@ -146,11 +179,20 @@ private struct RegionOverlay: View {
             .accessibilityHint(isVisible ? "Zeigt das Original" : "Zeigt die Übersetzung")
             .accessibilityAction(named: "Original und Übersetzung anzeigen", onShowDetails)
     }
+}
 
-    /// Punkt, Ladeanzeige oder Fehlerhinweis an der oberen rechten Ecke.
-    /// Bleibt unabhängig vom Zoom gleich groß.
-    @ViewBuilder
-    private func indicator(_ bounds: CGRect) -> some View {
+/// Punkt, Ladeanzeige oder Fehlerhinweis an der oberen rechten Ecke.
+/// Bleibt unabhängig vom Zoom gleich groß.
+private struct RegionIndicator: View {
+
+    let bounds: CGRect
+    let zoomState: ZoomState
+    let state: TranslationService.RegionState?
+    let isVisible: Bool
+    let isWaitingForTranslation: Bool
+    let markerStyle: MarkerStyle
+
+    var body: some View {
 
         let scale = 1 / zoomState.scale
         let inset = 5 * scale
@@ -181,13 +223,6 @@ private struct RegionOverlay: View {
         .frame(width: 1, height: 1)
         .offset(x: bounds.maxX - inset, y: bounds.minY + inset)
         .allowsHitTesting(false)
-    }
-
-    private var accessibilityText: String {
-        if isVisible, case .translated(let translation) = state, layout != nil {
-            return translation
-        }
-        return region.text
     }
 }
 

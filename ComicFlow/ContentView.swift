@@ -57,6 +57,24 @@ struct ContentView: View {
         let date: Date?
     }
 
+    /// Sprungleiste – zusammen mit den Abschnitten berechnet, nicht bei
+    /// jedem Scrollschritt (das ändert `visibleSectionID` und damit `body`)
+    private struct SectionIndex {
+        var anchors: [String: String] = [:]
+        var availableLetters: Set<String> = []
+        var entries: [String] = []
+
+        init() {}
+
+        init(sections: [LibrarySection], grouping: LibraryGrouping) {
+            anchors = LibrarySections.indexAnchors(for: sections)
+            availableLetters = Set(anchors.keys)
+            entries = LibrarySections.indexEntries(for: sections, grouping: grouping)
+        }
+    }
+
+    @State private var sectionIndex = SectionIndex()
+
     private var sectionsInput: SectionsInput {
         SectionsInput(
             ids: comics.map(\.id),
@@ -127,6 +145,7 @@ struct ContentView: View {
                 grouping: grouping,
                 search: searchText
             )
+            sectionIndex = SectionIndex(sections: sections, grouping: grouping)
             sectionsReady = true
 
             // Nur sichtbare Comics bleiben ausgewählt – gelöscht wird nie,
@@ -371,7 +390,7 @@ struct ContentView: View {
 
     private func libraryGrid(_ sections: [LibrarySection]) -> some View {
 
-        let anchors = LibrarySections.indexAnchors(for: sections)
+        let anchors = sectionIndex.anchors
         let showsIndex = anchors.count > 1
         // Vor dem ersten Scrollen gilt der erste Abschnitt als sichtbar
         let currentLetter = (sections.first { $0.id == visibleSectionID } ?? sections.first)?.indexLetter
@@ -407,10 +426,10 @@ struct ContentView: View {
         .overlay(alignment: .trailing) {
             if showsIndex {
                 AlphabetIndexView(
-                    availableLetters: Set(anchors.keys),
+                    availableLetters: sectionIndex.availableLetters,
                     currentLetter: currentLetter,
                     scrubbingLetter: $scrubbingLetter,
-                    entries: LibrarySections.indexEntries(for: sections, grouping: grouping),
+                    entries: sectionIndex.entries,
                     accessibilityTitle: grouping == .year ? "Jahrzehnte" : "Alphabetischer Index"
                 ) { letter in
                     // Ohne Animation – Springen soll sofort passieren

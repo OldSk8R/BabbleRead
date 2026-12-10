@@ -153,31 +153,34 @@ nonisolated enum BubbleDetectionService {
             .values
             .map { $0 }
 
-        var clusters: [[OCRTextLine]] = []
+        // Begrenzungsrahmen werden mitgeführt statt je Vergleich neu berechnet
+        var clusters: [(lines: [OCRTextLine], box: CGRect)] = []
 
         for group in groups {
 
-            let box = OCRTextBlock(lines: group).boundingBox
+            let box = boundingBox(of: group)
 
             let matching = clusters.indices.filter { index in
-                let other = OCRTextBlock(lines: clusters[index]).boundingBox
+                let other = clusters[index].box
                 let overlap = min(box.maxX, other.maxX) - max(box.minX, other.minX)
                 return overlap >= 0.3 * min(box.width, other.width)
             }
 
             if let first = matching.first {
-                clusters[first].append(contentsOf: group)
+                clusters[first].lines.append(contentsOf: group)
+                clusters[first].box = clusters[first].box.union(box)
 
                 for index in matching.dropFirst().reversed() {
-                    clusters[first].append(contentsOf: clusters[index])
+                    clusters[first].lines.append(contentsOf: clusters[index].lines)
+                    clusters[first].box = clusters[first].box.union(clusters[index].box)
                     clusters.remove(at: index)
                 }
             } else {
-                clusters.append(group)
+                clusters.append((group, box))
             }
         }
 
-        return clusters
+        return clusters.map(\.lines)
     }
 
     /// Regionen ohne Sprechblasenerkennung – direkt aus der geometrischen Gruppierung.
@@ -186,6 +189,11 @@ nonisolated enum BubbleDetectionService {
     }
 
     // MARK: - Hilfsfunktionen
+
+    /// Gemeinsamer Rahmen mehrerer Zeilen (`.zero` bei leerer Eingabe)
+    static func boundingBox(of lines: [OCRTextLine]) -> CGRect {
+        lines.dropFirst().reduce(lines.first?.boundingBox ?? .zero) { $0.union($1.boundingBox) }
+    }
 
     fileprivate static func freeRegion(lines: [OCRTextLine]) -> TextRegion {
 
@@ -491,17 +499,14 @@ nonisolated private struct FloodFillDetector {
 
     // MARK: - Blasen-Region erzeugen
 
-    /// - Parameter sharesArea: Die Fläche enthält mehrere nebeneinander
-    ///   liegende Textgruppen (sich berührende Blasen). Grenzen und Innenraum
-    ///   werden dann eng um den eigenen Text gelegt.
-    func bubbleRegion(label: Int, lines: [OCRTextLine], sharesArea: Bool) -> TextRegion {
+    /// Blasenart aus Füllgrad (Kasten → Erzähltext) und Konturverlauf
+    /// (stark gewellt → Gedankenblase)
+    private func classify(_ area: Area) -> TextRegion.Kind {
 
-        let area = areas[label]
         let rowCount = area.rowMin.count
         let rowMin = area.rowMin
         let rowMax = area.rowMax
 
-        // Füllgrad und Konturverlauf für die Klassifikation
         var filledArea = 0
         var perimeter = 0
         var previous: (min: Int, max: Int)?
@@ -527,22 +532,26 @@ nonisolated private struct FloodFillDetector {
         let fillRatio = Double(filledArea) / Double(max(boxArea, 1))
         let compactness = Double(perimeter * perimeter) / (4 * .pi * Double(max(filledArea, 1)))
 
-        let kind: TextRegion.Kind
         if fillRatio >= BubbleDetectionService.captionFillRatio {
-            kind = .caption
-        } else if compactness >= BubbleDetectionService.thoughtCompactness {
-            kind = .thought
-        } else {
-            kind = .speech
+            return .caption
         }
+        if compactness >= BubbleDetectionService.thoughtCompactness {
+            return .thought
+        }
+        return .speech
+    }
 
+    /// - Parameter sharesArea: Die Fläche enthält mehrere nebeneinander
+    ///   liegende Textgruppen (sich berührende Blasen). Grenzen und Innenraum
+    ///   werden dann eng um den eigenen Text gelegt.
+    func bubbleRegion(label: Int, lines: [OCRTextLine], sharesArea: Bool) -> TextRegion {
+
+        let area = areas[label]
         let fillColor = medianColor(of: area)
+        let textBox = BubbleDetectionService.boundingBox(of: lines)
 
-        let textBox = OCRTextBlock(lines: lines).boundingBox
-
-        // Die erodierte Fläche um den Radius wieder auf die echte Blasengröße weiten
-        let radius = BubbleDetectionService.erosionRadius
-
+        // Sich berührende Blasen: eng um den eigenen Text, immer Sprechblase –
+        // die Klassifikation unten wäre für die gemeinsame Fläche ohnehin falsch
         if sharesArea {
             let padded = textBox.insetBy(dx: -0.01, dy: -0.008)
 
@@ -555,6 +564,11 @@ nonisolated private struct FloodFillDetector {
                 )
             )
         }
+
+        let kind = classify(area)
+
+        // Die erodierte Fläche um den Radius wieder auf die echte Blasengröße weiten
+        let radius = BubbleDetectionService.erosionRadius
 
         let areaBounds = raster.normalizedRect(
             x0: max(0, area.minX - radius),
@@ -576,8 +590,8 @@ nonisolated private struct FloodFillDetector {
         let interior = interiorRect(
             around: textBox,
             area: area,
-            rowMin: rowMin,
-            rowMax: rowMax
+            rowMin: area.rowMin,
+            rowMax: area.rowMax
         )
         .intersection(bounds)
         .union(textBox)

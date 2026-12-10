@@ -196,7 +196,9 @@ struct OPDSFeedView: View {
         GridItem(.adaptive(minimum: 140, maximum: 180), spacing: 20, alignment: .top)
     ]
 
-    /// OPDS-Kennungen der Comics, die schon in der Mediathek liegen
+    /// OPDS-Kennungen der Comics, die schon in der Mediathek liegen.
+    /// Wird je Auswertung einmal gebildet und an Zellen weitergereicht –
+    /// nicht pro Zelle neu.
     private var libraryIdentifiers: Set<String> {
         Set(comics.compactMap(\.sourceIdentifier))
     }
@@ -316,9 +318,11 @@ struct OPDSFeedView: View {
                 .padding(.horizontal)
             }
 
+            let inLibrary = libraryIdentifiers
+
             LazyVGrid(columns: columns, spacing: 28) {
                 ForEach(comicEntries) { entry in
-                    comicCell(entry)
+                    comicCell(entry, inLibrary: inLibrary)
                 }
             }
             .padding()
@@ -329,13 +333,14 @@ struct OPDSFeedView: View {
     }
 
     @ViewBuilder
-    private func comicCell(_ entry: OPDSEntry) -> some View {
+    private func comicCell(_ entry: OPDSEntry, inLibrary: Set<String>) -> some View {
+        let selectable = isSelectable(entry, inLibrary: inLibrary)
         let cell = OPDSEntryCell(
             entry: entry,
             client: client,
-            isInLibrary: libraryIdentifiers.contains(entry.id),
+            isInLibrary: inLibrary.contains(entry.id),
             job: downloads.job(for: entry),
-            selectionState: isSelecting ? (selection.contains(entry.id) ? .selected : (isSelectable(entry) ? .unselected : .unavailable)) : nil
+            selectionState: selectionState(for: entry, isSelectable: selectable)
         )
 
         if isSelecting {
@@ -345,7 +350,7 @@ struct OPDSFeedView: View {
                 cell
             }
             .buttonStyle(.plain)
-            .disabled(!isSelectable(entry))
+            .disabled(!selectable)
         } else {
             NavigationLink(value: OPDSRoute.entry(serverID: server.id, entry: entry)) {
                 cell
@@ -388,9 +393,15 @@ struct OPDSFeedView: View {
 
     // MARK: Mehrfachauswahl
 
-    private func isSelectable(_ entry: OPDSEntry) -> Bool {
+    private func selectionState(for entry: OPDSEntry, isSelectable: Bool) -> OPDSEntryCell.SelectionState? {
+        guard isSelecting else { return nil }
+        if selection.contains(entry.id) { return .selected }
+        return isSelectable ? .unselected : .unavailable
+    }
+
+    private func isSelectable(_ entry: OPDSEntry, inLibrary: Set<String>) -> Bool {
         guard entry.importableAcquisition != nil,
-              !libraryIdentifiers.contains(entry.id) else { return false }
+              !inLibrary.contains(entry.id) else { return false }
         if let job = downloads.job(for: entry), !job.state.isFinished || job.state == .completed {
             return false
         }
@@ -406,7 +417,8 @@ struct OPDSFeedView: View {
     }
 
     private var selectionBar: some View {
-        let selectable = comicEntries.filter(isSelectable)
+        let inLibrary = libraryIdentifiers
+        let selectable = comicEntries.filter { isSelectable($0, inLibrary: inLibrary) }
         let allSelected = !selectable.isEmpty && selectable.allSatisfy { selection.contains($0.id) }
 
         return HStack {
@@ -646,20 +658,34 @@ final class OPDSImageLoader {
     private let cache: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
         cache.countLimit = 300
+        // Ein 600-px-Cover belegt dekodiert rund 1–2 MB
+        cache.totalCostLimit = 120 * 1024 * 1024
         return cache
     }()
+
+    /// Laufende Ladevorgänge – gleichzeitige Anfragen (Raster und
+    /// Detailansicht) teilen sich einen Download
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
 
     func image(for url: URL, client: OPDSClient) async -> UIImage? {
         if let cached = cache.object(forKey: url as NSURL) {
             return cached
         }
-
-        guard let data = try? await client.fetchImageData(url),
-              let image = await Self.downsample(data) else {
-            return nil
+        if let running = inFlight[url] {
+            return await running.value
         }
 
-        cache.setObject(image, forKey: url as NSURL)
+        let task = Task { () -> UIImage? in
+            guard let data = try? await client.fetchImageData(url) else { return nil }
+            return await Self.downsample(data)
+        }
+        inFlight[url] = task
+        let image = await task.value
+        inFlight[url] = nil
+
+        if let image, let cgImage = image.cgImage {
+            cache.setObject(image, forKey: url as NSURL, cost: cgImage.bytesPerRow * cgImage.height)
+        }
         return image
     }
 
@@ -688,11 +714,23 @@ struct OPDSEntryDetailView: View {
     let entry: OPDSEntry
     let downloads: OPDSDownloadManager
 
-    @Query private var comics: [Comic]
+    /// Nur der passende Comic (falls vorhanden) – nicht die ganze Mediathek
+    @Query private var matchingComics: [Comic]
     @State private var client: OPDSClient?
 
+    init(server: OPDSServer, entry: OPDSEntry, downloads: OPDSDownloadManager) {
+        self.server = server
+        self.entry = entry
+        self.downloads = downloads
+
+        let identifier = entry.id
+        var descriptor = FetchDescriptor<Comic>(predicate: #Predicate { $0.sourceIdentifier == identifier })
+        descriptor.fetchLimit = 1
+        _matchingComics = Query(descriptor)
+    }
+
     private var isInLibrary: Bool {
-        comics.contains { $0.sourceIdentifier == entry.id }
+        !matchingComics.isEmpty
     }
 
     var body: some View {

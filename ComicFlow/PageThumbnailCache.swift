@@ -4,8 +4,6 @@
 //
 
 import UIKit
-import ImageIO
-import UniformTypeIdentifiers
 
 /// Kleine Vorschaubilder der Comicseiten für Seitenübersicht und Slider-Vorschau.
 ///
@@ -14,8 +12,10 @@ import UniformTypeIdentifiers
 /// - Einmal erzeugt, als Datei gespeichert (`Library/<ID>/thumbs/`) und
 ///   danach wiederverwendet – auch beim nächsten Öffnen des Comics.
 /// - Zusätzlich ein begrenzter Speicher-Cache für flüssiges Scrollen.
-/// - Höchstens vier Vorschaubilder entstehen gleichzeitig; Anfragen von
-///   Zellen, die inzwischen aus dem Bild gescrollt sind, verfallen.
+/// - Höchstens vier Vorschaubilder entstehen gleichzeitig. Anfragen von
+///   Zellen, die inzwischen aus dem Bild gescrollt sind, entfallen, sobald
+///   sie an der Reihe wären. Gleichzeitige Anfragen derselben Seite teilen
+///   sich eine Erzeugung.
 final class PageThumbnailCache {
 
     nonisolated static let maxPixelSize = 360
@@ -23,6 +23,7 @@ final class PageThumbnailCache {
     private let comicID: UUID
     private let cache = NSCache<NSURL, UIImage>()
     private let gate = ConcurrencyGate(limit: 4)
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
 
     init(comicID: UUID) {
         self.comicID = comicID
@@ -43,18 +44,28 @@ final class PageThumbnailCache {
             return cached
         }
 
+        if let running = inFlight[pageURL] {
+            return await running.value
+        }
+
         await gate.wait()
         defer { Task { await gate.signal() } }
 
         guard !Task.isCancelled else { return nil }
 
-        // Inzwischen von einer parallelen Anfrage erzeugt?
+        // Inzwischen von einer parallelen Anfrage erzeugt oder begonnen?
         if let cached = cachedThumbnail(for: pageURL) {
             return cached
         }
+        if let running = inFlight[pageURL] {
+            return await running.value
+        }
 
         let diskURL = ComicStorage.thumbnailURL(for: comicID, pageURL: pageURL)
-        let image = await Self.loadOrCreate(page: pageURL, diskURL: diskURL)
+        let task = Task { await Self.loadOrCreate(page: pageURL, diskURL: diskURL) }
+        inFlight[pageURL] = task
+        let image = await task.value
+        inFlight[pageURL] = nil
 
         if let image, let cgImage = image.cgImage {
             cache.setObject(image, forKey: pageURL as NSURL, cost: cgImage.bytesPerRow * cgImage.height)
@@ -71,15 +82,9 @@ final class PageThumbnailCache {
             return await stored.byPreparingForDisplay() ?? stored
         }
 
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-        ]
-
-        guard let source = CGImageSourceCreateWithURL(page as CFURL, nil),
-              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+        guard let thumbnail = PageImageIO.orientedImage(
+            at: page, maxPixelSize: maxPixelSize, cacheImmediately: true
+        ) else {
             return nil
         }
 
@@ -88,15 +93,7 @@ final class PageThumbnailCache {
             at: diskURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        if let destination = CGImageDestinationCreateWithURL(
-            diskURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil
-        ) {
-            CGImageDestinationAddImage(
-                destination, thumbnail,
-                [kCGImageDestinationLossyCompressionQuality: 0.75] as CFDictionary
-            )
-            CGImageDestinationFinalize(destination)
-        }
+        PageImageIO.writeJPEG(thumbnail, to: diskURL, quality: 0.75)
 
         return UIImage(cgImage: thumbnail)
     }

@@ -10,11 +10,26 @@ import UIKit
 
 /// Lädt das Cover-Vorschaubild asynchron, damit das Scrollen
 /// durch die Bibliothek nicht durch Dateizugriffe blockiert wird.
+///
+/// Bereits geladene Cover liegen in einem kleinen Speicher-Cache: Die
+/// Rasterzellen werden beim Scrollen verworfen und neu erzeugt – ohne
+/// Cache flackerte beim Zurückscrollen kurz der Platzhalter auf.
 struct ComicCoverView: View {
 
     let coverURL: URL
 
     @State private var image: UIImage?
+
+    private static let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 80 * 1024 * 1024
+        return cache
+    }()
+
+    init(coverURL: URL) {
+        self.coverURL = coverURL
+        _image = State(initialValue: Self.cache.object(forKey: coverURL as NSURL))
+    }
 
     var body: some View {
         Rectangle()
@@ -34,7 +49,14 @@ struct ComicCoverView: View {
             .clipShape(.rect(cornerRadius: 8))
             .shadow(color: .black.opacity(0.15), radius: 4, y: 2)
             .task(id: coverURL) {
+                if let cached = Self.cache.object(forKey: coverURL as NSURL) {
+                    image = cached
+                    return
+                }
                 image = await Self.loadImage(at: coverURL)
+                if let image, let cgImage = image.cgImage {
+                    Self.cache.setObject(image, forKey: coverURL as NSURL, cost: cgImage.bytesPerRow * cgImage.height)
+                }
             }
     }
 
